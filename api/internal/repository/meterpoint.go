@@ -183,8 +183,11 @@ type MeterPointGap struct {
 const selectMeterPointMP = `mp.id, mp.member_id, mp.eeg_id, mp.zaehlpunkt, mp.energierichtung, mp.verteilungsmodell, mp.zugeteilte_menge_pct, mp.status, mp.registriert_seit, mp.abgemeldet_am, mp.generation_type, mp.gap_alert_sent_at, mp.notes, mp.strasse, mp.plz, mp.ort, mp.consent_id, mp.created_at`
 
 // GetMeterPointsWithGap returns active, registered meter points that have no readings
-// within the last thresholdDays days and for which no gap alert has been sent yet.
-func (r *MeterPointRepository) GetMeterPointsWithGap(ctx context.Context, eegID uuid.UUID, thresholdDays int) ([]MeterPointGap, error) {
+// within the last thresholdDays days and for which no gap alert has been sent yet — or, with
+// reminderDays > 0, whose last alert is older than reminderDays (the gap is still open; one
+// alert used to be all there ever was, and a single mail is easy to misread as a delivery
+// delay). GapAlertSentAt tells the caller which is which (nil = new gap).
+func (r *MeterPointRepository) GetMeterPointsWithGap(ctx context.Context, eegID uuid.UUID, thresholdDays, reminderDays int) ([]MeterPointGap, error) {
 	q := `
 		SELECT ` + selectMeterPointMP + `, TRIM(m.name1 || ' ' || m.name2) AS member_name,
 		       (SELECT MAX(er.ts) FROM energy_readings er WHERE er.meter_point_id = mp.id) AS last_reading_at
@@ -194,14 +197,15 @@ func (r *MeterPointRepository) GetMeterPointsWithGap(ctx context.Context, eegID 
 		  AND m.status = 'ACTIVE'
 		  AND mp.registriert_seit IS NOT NULL
 		  AND mp.abgemeldet_am IS NULL
-		  AND mp.gap_alert_sent_at IS NULL
+		  AND (mp.gap_alert_sent_at IS NULL
+		       OR ($3::int > 0 AND mp.gap_alert_sent_at < NOW() - ($3::int * INTERVAL '1 day')))
 		  AND mp.registriert_seit < NOW() - ($2::int * INTERVAL '1 day')
 		  AND (
 		    NOT EXISTS (SELECT 1 FROM energy_readings er WHERE er.meter_point_id = mp.id)
 		    OR (SELECT MAX(er.ts) FROM energy_readings er WHERE er.meter_point_id = mp.id)
 		       < NOW() - ($2::int * INTERVAL '1 day')
 		  )`
-	rows, err := r.db.Query(ctx, q, eegID, thresholdDays)
+	rows, err := r.db.Query(ctx, q, eegID, thresholdDays, reminderDays)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
@@ -333,7 +337,8 @@ func (r *MeterPointRepository) ClearGapAlertForInactivePoints(ctx context.Contex
 }
 
 // UpdateRegistriertSeit sets the NB-confirmed activation date on a meter point and
-// opens the corresponding registration period (see MeterPointRegistrationPeriodRepository).
+// opens the corresponding registration period, or moves an already open one to the
+// confirmed date (see MeterPointRegistrationPeriodRepository.ConfirmPeriod).
 // Also clears abgemeldet_am: a freshly confirmed EC_REQ_ONL supersedes any prior
 // deregistration on this row (e.g. re-registering after a Zählpunkt-Lieferantenwechsel) —
 // otherwise the meter point would stay permanently excluded from billing eligibility
@@ -346,8 +351,8 @@ func (r *MeterPointRepository) UpdateRegistriertSeit(ctx context.Context, meterP
 	if err != nil {
 		return err
 	}
-	if err := r.periods.OpenPeriod(ctx, eegID, zaehlpunkt, meterPointID, date, consentID, "eda"); err != nil {
-		return fmt.Errorf("open registration period: %w", err)
+	if err := r.periods.ConfirmPeriod(ctx, eegID, zaehlpunkt, meterPointID, date, consentID, "eda"); err != nil {
+		return fmt.Errorf("confirm registration period: %w", err)
 	}
 	return nil
 }
@@ -415,6 +420,12 @@ func (r *MeterPointRepository) ClosePeriodManual(ctx context.Context, eegID uuid
 // manual admin edit (clearing abgemeldet_am).
 func (r *MeterPointRepository) ReopenPeriodManual(ctx context.Context, eegID uuid.UUID, zaehlpunkt string) error {
 	return r.periods.ReopenLatestPeriod(ctx, eegID, zaehlpunkt)
+}
+
+// SetPeriodStartManual moves the start (registriert_seit) of the currently open
+// registration period after a manual date correction by an admin.
+func (r *MeterPointRepository) SetPeriodStartManual(ctx context.Context, eegID uuid.UUID, zaehlpunkt string, date time.Time) error {
+	return r.periods.SetOpenPeriodStart(ctx, eegID, zaehlpunkt, date)
 }
 
 // ListRegistrationHistory returns the full Anmeldung/Abmeldung history for a Zählpunkt.
@@ -546,11 +557,11 @@ func (r *MeterPointRepository) Create(ctx context.Context, mp *domain.MeterPoint
 
 func (r *MeterPointRepository) Update(ctx context.Context, mp *domain.MeterPoint) error {
 	q := `UPDATE meter_points SET
-	        energierichtung=$1, verteilungsmodell=$2, zugeteilte_menge_pct=$3, status=$4, generation_type=$5, notes=$6, abgemeldet_am=$7, strasse=$8, plz=$9, ort=$10
-	      WHERE id=$11`
+	        energierichtung=$1, verteilungsmodell=$2, zugeteilte_menge_pct=$3, status=$4, generation_type=$5, notes=$6, abgemeldet_am=$7, strasse=$8, plz=$9, ort=$10, registriert_seit=$11
+	      WHERE id=$12`
 	_, err := r.db.Exec(ctx, q,
 		mp.Energierichtung, mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.GenerationType, mp.Notes, mp.AbgemeldetAm,
-		mp.Strasse, mp.Plz, mp.Ort, mp.ID,
+		mp.Strasse, mp.Plz, mp.Ort, mp.RegistriertSeit, mp.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
@@ -558,13 +569,24 @@ func (r *MeterPointRepository) Update(ctx context.Context, mp *domain.MeterPoint
 	return nil
 }
 
+// Delete removes a meter point together with its registration periods. The FK on
+// meter_point_registration_periods only sets meter_point_id to NULL; an open period
+// would then stay behind without a row, block the one-open-period index for this
+// Zählpunkt and keep a later re-registration from getting its own period. Its energy
+// readings are deleted by cascade anyway, so the periods carry no history worth keeping.
 func (r *MeterPointRepository) Delete(ctx context.Context, id uuid.UUID) error {
-	q := `DELETE FROM meter_points WHERE id=$1`
-	_, err := r.db.Exec(ctx, q, id)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `DELETE FROM meter_point_registration_periods WHERE meter_point_id = $1`, id); err != nil {
+		return fmt.Errorf("delete registration periods: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM meter_points WHERE id=$1`, id); err != nil {
 		return fmt.Errorf("delete: %w", err)
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *MeterPointRepository) ListByMember(ctx context.Context, memberID uuid.UUID) ([]domain.MeterPoint, error) {

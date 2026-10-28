@@ -5,6 +5,7 @@ import type { EDAProcess, EDAMessage } from "@/lib/api";
 import { parseEdaErrorCodes } from "@/lib/eda-error-codes";
 import { EDA_PROCESS_TYPE_LABELS, EDA_PROCESS_STATUS_LABELS, EDA_PROCESS_STATUS_STYLES, edaMessageTypeLabel } from "@/lib/eda-status-labels";
 import { DirectionBadge, MessageStatusBadge, XmlPreviewToggle } from "@/components/eda-badges";
+import { URGENT_DAYS_THRESHOLD, isUrgentProcess } from "@/lib/eda-process-state";
 
 interface Props {
   processes: EDAProcess[];
@@ -77,14 +78,10 @@ const TYPE_OPTIONS = [
     .map(([value, label]) => ({ value, label })),
 ];
 
-// Mirrors the dashboard "offene EDA-Prozesse mit ablaufender Frist" alert (web/app/eegs/[eegId]/page.tsx)
-const OPEN_STATUSES = ["pending", "sent", "first_confirmed", "confirmed"];
-const URGENT_DAYS_THRESHOLD = 7;
-
+// Dieselbe Definition wie im Dashboard-Alert "offene EDA-Prozesse mit ablaufender Frist"
+// (web/app/eegs/[eegId]/page.tsx) — beide rufen lib/eda-process-state auf.
 function isUrgent(proc: EDAProcess): boolean {
-  if (!OPEN_STATUSES.includes(proc.status) || !proc.deadline_at) return false;
-  const diffDays = (new Date(proc.deadline_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-  return diffDays < URGENT_DAYS_THRESHOLD;
+  return isUrgentProcess(proc);
 }
 
 type MessagesState = EDAMessage[] | "loading" | "error";

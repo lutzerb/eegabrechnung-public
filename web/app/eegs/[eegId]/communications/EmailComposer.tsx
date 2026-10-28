@@ -30,6 +30,7 @@ const PLACEHOLDERS = [
   { key: "{{eeg_name}}",          label: "EEG-Name" },
   { key: "{{email}}",             label: "E-Mail" },
   { key: "{{werbelink}}",         label: "Werbelink" },
+  { key: "{{werbecode}}",         label: "Werbecode" },
   { key: "{{werbebonus_betrag}}", label: "Werbeprämie" },
 ];
 
@@ -40,12 +41,14 @@ const PLACEHOLDER_EXAMPLES: Record<string, string> = {
   "{{mitglieds_nr}}":      "0042",
   "{{eeg_name}}":          "Sonnenstrom Mustertal",
   "{{email}}":             "maria@beispiel.at",
-  "{{werbelink}}":         "https://eegwn.at/onboarding/…?ref=abc123",
+  "{{werbecode}}":         "XXXX-XXXX",
   "{{werbebonus_betrag}}": "5,00 €",
 };
 
-function applyExamples(s: string): string {
-  return Object.entries(PLACEHOLDER_EXAMPLES).reduce(
+function applyExamples(s: string, eegId: string): string {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://onboarding.example.at";
+  const examples = { ...PLACEHOLDER_EXAMPLES, "{{werbelink}}": `${origin}/onboarding/${eegId}?ref=XXXXXXXX` };
+  return Object.entries(examples).reduce(
     (acc, [key, val]) => acc.replaceAll(key, val),
     s
   );
@@ -199,8 +202,8 @@ export default function EmailComposer({ eegId }: Props) {
 
   if (!editor) return null;
 
-  const previewSubject = applyExamples(subject);
-  const previewBody = applyExamples(editor.getHTML());
+  const previewSubject = applyExamples(subject, eegId);
+  const previewBody = applyExamples(editor.getHTML(), eegId);
   const recipientCount = recipientMode === "all" ? null : selectedIds.size;
 
   return (

@@ -74,6 +74,15 @@ export default async function EmailLogPage({ params, searchParams }: Props) {
     }
   );
 
+  let outbox: { pending: number; failed: number; next_attempt_at?: string; last_error?: string } | null = null;
+  try {
+    const ob = await fetch(`${API}/api/v1/eegs/${eegId}/email-outbox`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      cache: "no-store",
+    });
+    if (ob.ok) outbox = await ob.json();
+  } catch {}
+
   let data: EmailLogResponse = { total: 0, entries: [] };
   if (res.ok) {
     data = await res.json();
@@ -108,6 +117,17 @@ export default async function EmailLogPage({ params, searchParams }: Props) {
           </p>
         </div>
       </div>
+
+      {outbox && outbox.pending > 0 && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900">
+          <p className="font-medium">{outbox.pending} E-Mail{outbox.pending === 1 ? "" : "s"} in der Warteschlange</p>
+          <p className="mt-1">
+            Der Versand wurde vom Mailserver vorübergehend abgelehnt (z. B. Limit des Anbieters). Die Mails werden automatisch
+            erneut versucht{outbox.next_attempt_at ? <>, nächster Versuch ca. {formatDate(outbox.next_attempt_at)}</> : null}. Nach 7 Tagen wird aufgegeben.
+          </p>
+          {outbox.last_error && <p className="mt-1 text-xs text-amber-800 font-mono break-all">{outbox.last_error}</p>}
+        </div>
+      )}
 
       {data.entries.length === 0 ? (
         <div className="text-center py-16 text-slate-400">Noch keine E-Mails protokolliert.</div>

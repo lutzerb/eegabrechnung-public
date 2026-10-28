@@ -253,7 +253,8 @@ func buildMIMEMessage(from, to, subject, plainBody, attachmentName string, pdfDa
 	header.WriteString("\r\n")
 
 	pw, err := mw.CreatePart(textproto.MIMEHeader{
-		"Content-Type": {"text/plain; charset=utf-8"},
+		"Content-Type":              {"text/plain; charset=utf-8"},
+		"Content-Transfer-Encoding": {"8bit"},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create text part: %w", err)

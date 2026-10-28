@@ -186,13 +186,12 @@ function ProgressSteps({
                       <ol className="space-y-1.5 mb-3">
                         <li className="flex gap-2 text-blue-800">
                           <span className="font-bold">①</span>
-                          <span>Aktivieren Sie den 15-Minuten-Takt für Ihren Smartmeter</span>
-                        </li>
-                        <li className="flex gap-2 text-blue-800">
-                          <span className="font-bold">②</span>
                           <span>Erteilen Sie die Datenfreigabe für die Energiegemeinschaft</span>
                         </li>
                       </ol>
+                      <p className="text-blue-800/80 mb-3">
+                        Optional: Falls Ihr Zähler noch nicht im 15-Minuten-Takt misst, können Sie das im selben Portal aktivieren. Bei den meisten Zählern ist das bereits eingestellt.
+                      </p>
 
                       {nbInfo && (
                         <>

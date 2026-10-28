@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -36,7 +37,11 @@ type MemberEmailHandler struct {
 	memberRepo   *repository.MemberRepository
 	eegRepo      *repository.EEGRepository
 	emailLogRepo *repository.EmailLogRepository
+	outboxRepo   *repository.EmailOutboxRepository // optional; nil = no deferred retry
 }
+
+// SetOutbox enables deferred retry of campaign mails after temporary SMTP errors.
+func (h *MemberEmailHandler) SetOutbox(r *repository.EmailOutboxRepository) { h.outboxRepo = r }
 
 func sanitizeAttachmentFilename(name string) string {
 	name = strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
@@ -261,6 +266,7 @@ func (h *MemberEmailHandler) SendCampaign(w http.ResponseWriter, r *http.Request
 	bonusLabel := formatEuro(eeg.ReferralBonusEur)
 	go func() {
 		sent := 0
+		deferAll := false // after the first temporary error the rest is queued without hammering the server
 		for _, m := range members {
 			if m.Status == "INACTIVE" || m.Email == "" {
 				continue
@@ -272,18 +278,59 @@ func (h *MemberEmailHandler) SendCampaign(w http.ResponseWriter, r *http.Request
 			}
 			// Only generated when the campaign text actually references it, to avoid
 			// a referral-code write for every recipient of every campaign.
-			referralLink := ""
-			if strings.Contains(subject, "{{werbelink}}") || strings.Contains(htmlBody, "{{werbelink}}") {
-				if code, err := h.memberRepo.GetOrCreateReferralCode(context.Background(), m.ID); err == nil {
-					referralLink = fmt.Sprintf("%s/onboarding/%s?ref=%s", eeg.PortalBaseURL, eeg.ID, code)
+			referralLink, referralCode := "", ""
+			usesRef := false
+			for _, ph := range []string{"{{werbelink}}", "{{werbecode}}"} {
+				if strings.Contains(subject, ph) || strings.Contains(htmlBody, ph) {
+					usesRef = true
 				}
 			}
-			personalizedSubject := applyEmailPlaceholders(subject, m, eeg.DisplayNameOrName(), referralLink, bonusLabel)
-			personalizedBody := applyEmailPlaceholders(htmlBody, m, eeg.DisplayNameOrName(), referralLink, bonusLabel)
+			if usesRef && eeg.ReferralEnabled {
+				if code, err := h.memberRepo.GetOrCreateReferralCode(context.Background(), m.ID); err == nil {
+					referralLink = fmt.Sprintf("%s/onboarding/%s?ref=%s", eeg.PortalBaseURL, eeg.ID, code)
+					referralCode = code
+					if len(code) == 8 {
+						referralCode = code[:4] + "-" + code[4:]
+					}
+				}
+			}
+			personalizedSubject := applyEmailPlaceholders(subject, m, eeg.DisplayNameOrName(), referralLink, referralCode, bonusLabel)
+			personalizedBody := applyEmailPlaceholders(htmlBody, m, eeg.DisplayNameOrName(), referralLink, referralCode, bonusLabel)
 			memID := m.ID
-			if err := h.sendHTMLEmail(context.Background(), smtpCfg, eeg.ID, &memID, m.Email, eeg.DisplayNameOrName(), personalizedSubject, personalizedBody, attachments); err != nil {
+			msgBytes, buildErr := h.buildHTMLEmail(smtpCfg, eeg.DisplayNameOrName(), m.Email, personalizedSubject, personalizedBody, attachments)
+			if buildErr != nil {
+				slog.Error("failed to build campaign email", "member_id", m.ID, "error", buildErr)
+				continue
+			}
+			logEntry := domain.EmailLogEntry{EegID: eeg.ID, EmailType: "campaign", ToAddress: m.Email, Subject: personalizedSubject, MemberID: &memID}
+			// queue defers the mail to the outbox (automatic retry with backoff).
+			queue := func(cause string) bool {
+				if h.outboxRepo == nil {
+					return false
+				}
+				qerr := h.outboxRepo.Enqueue(context.Background(), repository.OutboxItem{
+					EegID: eeg.ID, EmailType: "campaign", ToAddress: m.Email, Subject: personalizedSubject,
+					MemberID: &memID, CampaignID: &campaign.ID, Msg: msgBytes,
+				}, cause, time.Now().Add(repository.Backoff(1)))
+				return qerr == nil
+			}
+			if deferAll && queue("") {
+				continue
+			}
+			if err := invoice.SendRaw(smtpCfg, m.Email, msgBytes); err != nil {
+				if invoice.IsRetryableSendError(err) {
+					deferAll = true
+					if queue(err.Error()) {
+						slog.Warn("campaign email queued after temporary error", "member_id", m.ID, "error", err)
+						continue
+					}
+				}
 				slog.Error("failed to send campaign email", "member_id", m.ID, "error", err)
+				logEntry.Status, logEntry.ErrorMsg = "failed", err.Error()
+				h.emailLogRepo.Log(context.Background(), logEntry)
 			} else {
+				logEntry.Status = "sent"
+				h.emailLogRepo.Log(context.Background(), logEntry)
 				sent++
 			}
 		}
@@ -293,8 +340,8 @@ func (h *MemberEmailHandler) SendCampaign(w http.ResponseWriter, r *http.Request
 	jsonOK(w, campaign)
 }
 
-// sendHTMLEmail builds a multipart MIME message and sends it via SMTP, logging the attempt.
-func (h *MemberEmailHandler) sendHTMLEmail(ctx context.Context, smtpCfg invoice.SMTPConfig, eegID uuid.UUID, memberID *uuid.UUID, toEmail, fromName, subject, htmlBody string, attachments []campaignFile) error {
+// buildHTMLEmail builds the multipart MIME message (HTML body + attachments) for one campaign recipient.
+func (h *MemberEmailHandler) buildHTMLEmail(smtpCfg invoice.SMTPConfig, fromName, toEmail, subject, htmlBody string, attachments []campaignFile) ([]byte, error) {
 	from := smtpCfg.From
 	if fromName != "" {
 		from = mailutil.FormatAddress(fromName, smtpCfg.From)
@@ -314,12 +361,13 @@ func (h *MemberEmailHandler) sendHTMLEmail(ctx context.Context, smtpCfg invoice.
 	// HTML part
 	htmlHeader := make(textproto.MIMEHeader)
 	htmlHeader.Set("Content-Type", "text/html; charset=utf-8")
+	htmlHeader.Set("Content-Transfer-Encoding", "8bit")
 	htmlPart, err := mpWriter.CreatePart(htmlHeader)
 	if err != nil {
-		return fmt.Errorf("create html part: %w", err)
+		return nil, fmt.Errorf("create html part: %w", err)
 	}
 	if _, err := htmlPart.Write([]byte(htmlBody)); err != nil {
-		return fmt.Errorf("write html part: %w", err)
+		return nil, fmt.Errorf("write html part: %w", err)
 	}
 
 	// Attachment parts
@@ -345,19 +393,19 @@ func (h *MemberEmailHandler) sendHTMLEmail(ctx context.Context, smtpCfg invoice.
 	}
 
 	if err := mpWriter.Close(); err != nil {
-		return fmt.Errorf("close multipart writer: %w", err)
+		return nil, fmt.Errorf("close multipart writer: %w", err)
 	}
 
 	// Combine headers + multipart body
 	result := append(headerBuf.Bytes(), msgBuf.Bytes()...)
 
-	return invoice.SendLogged(ctx, h.emailLogRepo, smtpCfg, eegID, "campaign", toEmail, subject, memberID, nil, result)
+	return result, nil
 }
 
 // applyEmailPlaceholders replaces known {{placeholder}} tokens with member-specific values.
 // Supported: {{vorname}}, {{nachname}}, {{name}}, {{mitglieds_nr}}, {{eeg_name}}, {{email}},
-// {{werbelink}} (member's personal referral link), {{werbebonus_betrag}} (EEG's referral bonus amount).
-func applyEmailPlaceholders(s string, m domain.Member, eegName, referralLink, bonusLabel string) string {
+// {{werbelink}} (member's personal referral link), {{werbecode}} (personal referral code), {{werbebonus_betrag}} (EEG's referral bonus amount).
+func applyEmailPlaceholders(s string, m domain.Member, eegName, referralLink, referralCode, bonusLabel string) string {
 	fullName := strings.TrimSpace(m.Name1 + " " + m.Name2)
 	return strings.NewReplacer(
 		"{{vorname}}", m.Name1,
@@ -367,6 +415,7 @@ func applyEmailPlaceholders(s string, m domain.Member, eegName, referralLink, bo
 		"{{eeg_name}}", eegName,
 		"{{email}}", m.Email,
 		"{{werbelink}}", referralLink,
+		"{{werbecode}}", referralCode,
 		"{{werbebonus_betrag}}", bonusLabel,
 	).Replace(s)
 }

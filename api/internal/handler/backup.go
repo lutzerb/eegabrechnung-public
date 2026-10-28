@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -231,46 +232,116 @@ func (h *BackupHandler) Export(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	readings := []domain.EnergyReading{}
-	if includedSet[SectionReadings] {
-		readings, err = h.readingRepo.GetAllByEEG(ctx, eegID)
-		if err != nil {
-			jsonError(w, "failed to load readings: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if readings == nil {
-			readings = []domain.EnergyReading{}
-		}
-	}
-
-	backup := EEGBackup{
-		Version:         "1",
-		CreatedAt:       time.Now().UTC(),
-		Included:        included,
-		EEG:             *eeg,
-		Members:         members,
-		MeterPoints:     meterPoints,
-		TariffSchedules: tariffSchedules,
-		BillingRuns:     billingRuns,
-		Invoices:        invoices,
-		Participations:  participations,
-		Readings:        readings,
-	}
+	// Readings are NOT collected into a slice here (Fork, Patch 0042). An EEG can hold
+	// close to a million of them; materialising the slice and then letting json.Encoder
+	// buffer the whole marshalled document (SetIndent adds a second full buffer) is what
+	// pushed the API container past its memory limit — it was OOMKilled before a single
+	// byte went out. Everything below streams straight to the response with flat memory
+	// instead. The JSON shape is identical to EEGBackup, so Restore is unaffected.
 
 	filename := fmt.Sprintf("backup_%s_%s.json", eeg.Name, time.Now().Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/json")
 	setContentDisposition(w, "attachment", filename)
 
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(backup); err != nil {
-		slog.Error("failed to encode backup", "error", err)
+	// Der serverweite WriteTimeout (60s, main.go) gilt für die gesamte Antwort — ein
+	// großer Export überschreitet ihn und brach bei exakt 1m0s mit "i/o timeout" ab.
+	// Statt den globalen Wert anzuheben (er schützt jeden anderen Endpunkt), wird die
+	// Frist hier laufend nachgesetzt: ein Client, der aufhört zu lesen, läuft weiterhin
+	// in den Timeout, nur die Gesamtdauer ist frei.
+	rc := http.NewResponseController(w)
+	deadlineOK := true
+	extendDeadline := func() {
+		if !deadlineOK {
+			return
+		}
+		if derr := rc.SetWriteDeadline(time.Now().Add(2 * time.Minute)); derr != nil {
+			slog.Warn("backup: write deadline not extendable, server default applies",
+				"eeg_id", eegID, "error", derr)
+			deadlineOK = false
+		}
 	}
+	extendDeadline()
+
+	bw := bufio.NewWriterSize(w, 128<<10)
+	writeVal := func(v any) error {
+		b, merr := json.Marshal(v)
+		if merr != nil {
+			return merr
+		}
+		_, werr := bw.Write(b)
+		return werr
+	}
+	writeField := func(name string, v any) error {
+		if _, werr := bw.WriteString(`,"` + name + `":`); werr != nil {
+			return werr
+		}
+		return writeVal(v)
+	}
+
+	readingCount := 0
+	err = func() error {
+		if _, werr := bw.WriteString(`{"version":"1","created_at":`); werr != nil {
+			return werr
+		}
+		if werr := writeVal(time.Now().UTC()); werr != nil {
+			return werr
+		}
+		fields := []struct {
+			name string
+			val  any
+		}{
+			{"included", included},
+			{"eeg", eeg},
+			{"members", members},
+			{"meter_points", meterPoints},
+			{"tariff_schedules", tariffSchedules},
+			{"billing_runs", billingRuns},
+			{"invoices", invoices},
+			{"participations", participations},
+		}
+		for _, f := range fields {
+			if werr := writeField(f.name, f.val); werr != nil {
+				return werr
+			}
+		}
+		if _, werr := bw.WriteString(`,"readings":[`); werr != nil {
+			return werr
+		}
+		if includedSet[SectionReadings] {
+			if serr := h.readingRepo.StreamAllByEEG(ctx, eegID, func(rd domain.EnergyReading) error {
+				if readingCount > 0 {
+					if werr := bw.WriteByte(','); werr != nil {
+						return werr
+					}
+				}
+				readingCount++
+				if readingCount%20000 == 0 {
+					extendDeadline()
+				}
+				return writeVal(rd)
+			}); serr != nil {
+				return serr
+			}
+		}
+		if _, werr := bw.WriteString("]}\n"); werr != nil {
+			return werr
+		}
+		return bw.Flush()
+	}()
+	if err != nil {
+		// Status and headers are already on the wire, so no error status can be sent any
+		// more. Aborting the connection is the honest signal: the client sees a broken
+		// transfer instead of a truncated file that looks like a backup.
+		slog.Error("backup stream failed", "eeg_id", eegID, "readings_written", readingCount, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+
 	slog.Info("backup exported",
 		"eeg_id", eegID,
+		"included", included,
 		"members", len(members),
 		"meter_points", len(meterPoints),
-		"readings", len(readings),
+		"readings", readingCount,
 	)
 }
 
@@ -432,6 +503,13 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 	}
 	if included[SectionParticipations] {
 		stmts = append(stmts, `DELETE FROM eeg_meter_participations WHERE eeg_id = $1`)
+	}
+	if isFull && (included[SectionMeterPoints] || included[SectionMembers]) {
+		// Both deletes below remove every meter point of the EEG (members cascade into
+		// meter_points). Their registration periods would stay behind with
+		// meter_point_id NULL, and still-open ones would keep the restored meter points
+		// from getting a period of their own (one open period per Zählpunkt).
+		stmts = append(stmts, `DELETE FROM meter_point_registration_periods WHERE eeg_id = $1`)
 	}
 	if included[SectionMeterPoints] && isFull {
 		stmts = append(stmts, `DELETE FROM meter_points WHERE eeg_id = $1`)

@@ -31,6 +31,10 @@ func (h *ReferralHandler) ListEligible(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !eeg.ReferralEnabled {
+		jsonOK(w, []repository.EligibleReferral{})
+		return
+	}
 	list, err := h.bonusRepo.ListEligible(r.Context(), eeg.ID)
 	if err != nil {
 		jsonError(w, "failed to list eligible referrals", http.StatusInternalServerError)
@@ -60,11 +64,37 @@ func (h *ReferralHandler) List(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, bonuses)
 }
 
+// UpdateSettings handles PUT /eegs/{eegID}/referrals/settings
+// Body: {"enabled": bool, "bonus_eur": number}
+func (h *ReferralHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	_, eeg, ok := requireAdminEEGAccess(w, r, h.eegRepo)
+	if !ok {
+		return
+	}
+	var body struct {
+		Enabled  bool    `json:"enabled"`
+		BonusEur float64 `json:"bonus_eur"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.BonusEur < 0 {
+		jsonError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if err := h.eegRepo.UpdateReferralSettings(r.Context(), eeg.ID, body.Enabled, body.BonusEur); err != nil {
+		jsonError(w, "failed to save settings", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]any{"enabled": body.Enabled, "bonus_eur": body.BonusEur})
+}
+
 // Grant handles POST /eegs/{eegID}/referrals/{referredMemberID}/grant-bonus
 // Body: {"amount_eur": 5.0} — optional; defaults to eeg.ReferralBonusEur.
 func (h *ReferralHandler) Grant(w http.ResponseWriter, r *http.Request) {
 	claims, eeg, ok := requireAdminEEGAccess(w, r, h.eegRepo)
 	if !ok {
+		return
+	}
+	if !eeg.ReferralEnabled {
+		jsonError(w, "Mitglieder werben Mitglieder ist für diese EEG deaktiviert", http.StatusConflict)
 		return
 	}
 	referredMemberID, err := uuid.Parse(chi.URLParam(r, "referredMemberID"))
@@ -94,6 +124,10 @@ func (h *ReferralHandler) Grant(w http.ResponseWriter, r *http.Request) {
 	}
 	if referred.ReferredByMemberID == nil {
 		jsonError(w, "member was not referred by another member", http.StatusBadRequest)
+		return
+	}
+	if referred.Status != "ACTIVE" {
+		jsonError(w, "Das geworbene Mitglied ist noch nicht aktiv (Anmeldung beim Netzbetreiber nicht bestätigt)", http.StatusConflict)
 		return
 	}
 

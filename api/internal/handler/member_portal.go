@@ -38,6 +38,9 @@ type MemberPortalHandler struct {
 	jobRepo        *repository.JobRepository
 	emailLogRepo   *repository.EmailLogRepository
 	reportRepo     *repository.ReportRepository
+
+	// Billing for the "bisher offener Betrag" card (SetBillingService).
+	billingSvc openBalanceBiller
 }
 
 // NewMemberPortalHandler creates a MemberPortalHandler.
@@ -173,6 +176,7 @@ func (h *MemberPortalHandler) sendPortalLinkEmail(eegID uuid.UUID, toEmail, name
 		slog.Error("sendPortalLinkEmail: EEG SMTP not configured", "eeg_id", eegID)
 		return
 	}
+	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(name)
 	if fullName == "" {
@@ -192,13 +196,15 @@ Dieser Link ist 30 Minuten gültig und kann nur einmal verwendet werden.
 Falls Sie keinen Login-Link angefordert haben, können Sie diese E-Mail ignorieren.
 
 Mit freundlichen Grüßen
-Ihr EEG-Team
+%s
 
 --
-Dieser Link läuft in 30 Minuten ab.`, fullName, link)
+Dieser Link läuft in 30 Minuten ab.`, fullName, link, sig)
 
 	msg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), toEmail, subject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		body)
 
@@ -567,7 +573,8 @@ func (h *MemberPortalHandler) GetEnergy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rows, err := h.readingRepo.GetMemberEnergy(r.Context(), memberID, from, to, granularity)
+	includeL3 := r.URL.Query().Get("include_l3") == "true"
+	rows, err := h.readingRepo.GetMemberEnergy(r.Context(), memberID, from, to, granularity, includeL3)
 	if err != nil {
 		jsonError(w, "query error", http.StatusInternalServerError)
 		return
@@ -645,7 +652,7 @@ func (h *MemberPortalHandler) GetCommunityEnergy(w http.ResponseWriter, r *http.
 		return
 	}
 
-	rows, err := h.reportRepo.EnergySummary(r.Context(), eegID, from, to, granularity, nil, nil)
+	rows, err := h.reportRepo.EnergySummary(r.Context(), eegID, from, to, granularity, nil, nil, false)
 	if err != nil {
 		jsonError(w, "query error", http.StatusInternalServerError)
 		return
@@ -760,6 +767,11 @@ func (h *MemberPortalHandler) GetReferral(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if eeg, err := h.eegRepo.GetByIDInternal(r.Context(), eegID); err == nil && !eeg.ReferralEnabled {
+		jsonOK(w, map[string]any{"enabled": false})
+		return
+	}
+
 	code, err := h.memberRepo.GetOrCreateReferralCode(r.Context(), memberID)
 	if err != nil {
 		slog.Error("failed to get/create referral code", "error", err, "member_id", memberID)
@@ -773,6 +785,7 @@ func (h *MemberPortalHandler) GetReferral(w http.ResponseWriter, r *http.Request
 	}
 
 	jsonOK(w, map[string]any{
+		"enabled":   true,
 		"code":      code,
 		"share_url": fmt.Sprintf("%s/onboarding/%s?ref=%s", eeg.PortalBaseURL, eegID, code),
 		"bonus_eur": eeg.ReferralBonusEur,
@@ -919,7 +932,7 @@ func (h *MemberPortalHandler) ChangeParticipationFactor(w http.ResponseWriter, r
 	if energyDirection == "" {
 		energyDirection = "CONSUMPTION"
 	}
-	shareType := "GC"
+	shareType := h.eegRepo.ResolveShareType(r.Context(), eeg)
 
 	// DateActivate ("Versorgt seit") must be the Zählpunkt's actual EEG
 	// registration date, not the new ValidFrom of this factor change — see the
@@ -1226,6 +1239,7 @@ func (h *MemberPortalHandler) sendMandateChangedEmail(eegID uuid.UUID, member *d
 		return
 	}
 	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
 	if fullName == "" {
@@ -1243,10 +1257,12 @@ Sie haben soeben über Ihr Mitglieder-Portal ein neues SEPA-Lastschriftmandat mi
 Das bisherige Mandat wurde archiviert. Falls Sie diese Änderung nicht selbst vorgenommen haben, kontaktieren Sie uns bitte umgehend.
 
 Mit freundlichen Grüßen
-Ihr EEG-Team`, fullName, newIBAN)
+%s`, fullName, newIBAN, sig)
 
 	memberMsg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), member.Email, memberSubject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		memberBody)
 
@@ -1269,7 +1285,9 @@ Das bisherige Mandat wurde archiviert und ist über die Mandats-Historie auf der
 		fullName, member.MitgliedsNr, orDash(oldIBAN), newIBAN)
 
 	adminMsg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), eeg.SMTPFrom, adminSubject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		adminBody)
 
@@ -1293,6 +1311,7 @@ func (h *MemberPortalHandler) sendEmailChangeVerificationLink(eegID uuid.UUID, n
 		return
 	}
 	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
 	if fullName == "" {
@@ -1313,10 +1332,12 @@ Der Link ist 30 Minuten gültig. Erst nach Bestätigung wird die neue Adresse ü
 Falls Sie diese Änderung nicht selbst veranlasst haben, ignorieren Sie diese E-Mail einfach — es wird nichts geändert.
 
 Mit freundlichen Grüßen
-Ihr EEG-Team`, fullName, confirmLink)
+%s`, fullName, confirmLink, sig)
 
 	msg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), newEmail, subject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		body)
 
@@ -1335,6 +1356,7 @@ func (h *MemberPortalHandler) sendEmailChangedNotifications(eegID uuid.UUID, mem
 		return
 	}
 	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
 	if fullName == "" {
@@ -1348,9 +1370,11 @@ func (h *MemberPortalHandler) sendEmailChangedNotifications(eegID uuid.UUID, mem
 Ihre E-Mail-Adresse für das Mitglieder-Portal wurde erfolgreich auf diese Adresse geändert.
 
 Mit freundlichen Grüßen
-Ihr EEG-Team`, fullName)
+%s`, fullName, sig)
 	newMsg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), member.Email, newSubject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		newBody)
 	if err := invoice.SendLogged(context.Background(), h.emailLogRepo, cfg, eeg.ID, "portal_email_change_done", member.Email, newSubject, &member.ID, nil, newMsg); err != nil {
@@ -1367,9 +1391,11 @@ die für Ihr Mitglieder-Portal hinterlegte E-Mail-Adresse wurde soeben von diese
 Falls Sie diese Änderung nicht selbst vorgenommen haben, kontaktieren Sie uns bitte umgehend, damit wir Ihr Konto absichern können.
 
 Mit freundlichen Grüßen
-Ihr EEG-Team`, fullName, member.Email)
+%s`, fullName, member.Email, sig)
 		oldMsg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), oldEmail, oldSubject) +
+			"MIME-Version: 1.0\r\n" +
 			"Content-Type: text/plain; charset=UTF-8\r\n" +
+			"Content-Transfer-Encoding: 8bit\r\n" +
 			"\r\n" +
 			oldBody)
 		if err := invoice.SendLogged(context.Background(), h.emailLogRepo, cfg, eeg.ID, "portal_email_change_security", oldEmail, oldSubject, &member.ID, nil, oldMsg); err != nil {
@@ -1388,7 +1414,9 @@ Mitglied: %s (Nr. %s)
 Bisherige E-Mail: %s
 Neue E-Mail: %s`, fullName, member.MitgliedsNr, orDash(oldEmail), member.Email)
 	adminMsg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), eeg.SMTPFrom, adminSubject) +
+		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		adminBody)
 	if err := invoice.SendLogged(context.Background(), h.emailLogRepo, cfg, eeg.ID, "portal_email_change_admin", eeg.SMTPFrom, adminSubject, &member.ID, nil, adminMsg); err != nil {

@@ -350,7 +350,6 @@ function TeilnahmefaktorForm({
         body: JSON.stringify({
           zaehlpunkt,
           participation_factor: parseFloat(factor),
-          share_type: "GC",
           valid_from: validFrom || undefined,
         }),
       });

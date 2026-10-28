@@ -26,7 +26,7 @@ var registry = map[string]Info{
 		Name:       "Wiener Netze",
 		PortalName: "Smart Meter Webportal",
 		PortalURL:  "https://smartmeter-web.wienernetze.at",
-		Hinweis:    "Zugangscode wird per Post zugestellt (~7 Tage)",
+		Hinweis:    "Registrierung und Anmeldung direkt online möglich",
 	},
 	"AT002000": {
 		Name:       "Netz NÖ",

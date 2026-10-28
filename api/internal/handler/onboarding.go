@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"html"
 	"context"
 	"encoding/json"
+	"io"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -74,6 +76,7 @@ type publicEEGInfo struct {
 	BillingPeriod          string               `json:"billing_period"`
 	OnboardingContractText string               `json:"onboarding_contract_text"`
 	ReferralOptions        []string             `json:"referral_options"`
+	ReferralEnabled        bool                 `json:"referral_enabled"`
 	Documents              []publicDocumentItem `json:"documents"`
 	// GemeinschaftTyp and EdaNetzbetreiberID let the onboarding form validate a
 	// Zählpunkt's Netzbetreiber client-side (see netzbetreiber.ValidateZaehlpunkt)
@@ -93,6 +96,30 @@ type publicEEGInfo struct {
 //	@Failure		400		{object}	map[string]string
 //	@Failure		404		{object}	map[string]string
 //	@Router			/public/eegs/{eegID}/info [get]
+// CheckReferralCode handles POST /public/eegs/{eegID}/onboarding/check-referral-code
+// Body: {"code": "..."} → {"valid": bool}. Lets the form flag typos before submit.
+func (h *OnboardingHandler) CheckReferralCode(w http.ResponseWriter, r *http.Request) {
+	eegID, err := uuid.Parse(chi.URLParam(r, "eegID"))
+	if err != nil {
+		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body); err != nil {
+		jsonError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	eeg, err := h.eegRepo.GetByIDInternal(r.Context(), eegID)
+	if err != nil || !eeg.ReferralEnabled {
+		jsonOK(w, map[string]bool{"valid": false})
+		return
+	}
+	referrer, err := h.memberRepo.GetByReferralCodeInEEG(r.Context(), eegID, body.Code)
+	jsonOK(w, map[string]bool{"valid": err == nil && referrer != nil})
+}
+
 func (h *OnboardingHandler) GetPublicEEGInfo(w http.ResponseWriter, r *http.Request) {
 	eegID, err := uuid.Parse(chi.URLParam(r, "eegID"))
 	if err != nil {
@@ -127,6 +154,7 @@ func (h *OnboardingHandler) GetPublicEEGInfo(w http.ResponseWriter, r *http.Requ
 		BillingPeriod:          eeg.BillingPeriod,
 		OnboardingContractText: eeg.OnboardingContractText,
 		ReferralOptions:        eeg.ReferralOptions,
+		ReferralEnabled:        eeg.ReferralEnabled,
 		GemeinschaftTyp:        eeg.GemeinschaftTyp,
 		EdaNetzbetreiberID:     eeg.EdaNetzbetreiberID,
 		Documents:              pubDocs,
@@ -263,15 +291,23 @@ func (h *OnboardingHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Requ
 		businessRole = "privat"
 	}
 
-	// Resolve an optional referral code against this EEG. Invalid/unknown codes are
-	// silently ignored — never returned as an error, which would let a caller probe
-	// code validity.
+	// Resolve an optional referral code against this EEG. Codes are random enough
+	// (8 chars, 32-symbol alphabet) to report invalid ones, so typos are caught
+	// instead of silently costing the referrer their bonus. Ignored when the
+	// feature is off (e.g. a stale ?ref= link).
 	var referredByMemberID *uuid.UUID
-	if code := strings.TrimSpace(body.ReferralCode); code != "" {
-		if referrer, err := h.memberRepo.GetByReferralCodeInEEG(r.Context(), eegID, code); err == nil && referrer != nil {
-			id := referrer.ID
-			referredByMemberID = &id
+	if code := strings.TrimSpace(body.ReferralCode); code != "" && eeg.ReferralEnabled {
+		referrer, err := h.memberRepo.GetByReferralCodeInEEG(r.Context(), eegID, code)
+		if err != nil {
+			jsonError(w, "internal error", http.StatusInternalServerError)
+			return
 		}
+		if referrer == nil {
+			jsonError(w, "Der Empfehlungscode ist ungültig. Bitte prüfen Sie die Eingabe oder lassen Sie das Feld leer.", http.StatusBadRequest)
+			return
+		}
+		id := referrer.ID
+		referredByMemberID = &id
 	}
 
 	now := time.Now()
@@ -336,6 +372,12 @@ func (h *OnboardingHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Requ
 		slog.Error("failed to create onboarding request", "error", err)
 		jsonError(w, "failed to submit onboarding request", http.StatusInternalServerError)
 		return
+	}
+	// Keep what the applicant typed, even if it was not counted (feature off) — audit trail.
+	if code := repository.NormalizeReferralCode(body.ReferralCode); code != "" {
+		if err := h.onboardingRepo.SetReferralCodeEntered(r.Context(), req.ID, code); err != nil {
+			slog.Warn("failed to store entered referral code", "request_id", req.ID, "error", err)
+		}
 	}
 
 	if !eeg.IsDemo {
@@ -483,7 +525,35 @@ func (h *OnboardingHandler) ListOnboarding(w http.ResponseWriter, r *http.Reques
 	if reqs == nil {
 		reqs = []domain.OnboardingRequest{}
 	}
+	for i := range reqs {
+		h.fillReferrer(r.Context(), &reqs[i])
+	}
 	jsonOK(w, reqs)
+}
+
+// fillReferrer resolves the referring member (name, Mitglieds-Nr., code) for display
+// in the admin UI and notification email. No-op when the request has no referrer.
+func (h *OnboardingHandler) fillReferrer(ctx context.Context, req *domain.OnboardingRequest) {
+	if req == nil {
+		return
+	}
+	req.ReferralCodeEntered = h.onboardingRepo.GetReferralCodeEntered(ctx, req.ID)
+	if req.ReferredByMemberID == nil {
+		return
+	}
+	m, err := h.memberRepo.GetByID(ctx, *req.ReferredByMemberID)
+	if err != nil || m == nil {
+		return
+	}
+	name := strings.TrimSpace(m.Name1 + " " + m.Name2)
+	if name == "" {
+		name = m.Email
+	}
+	if m.MitgliedsNr != "" {
+		name += " (Nr. " + m.MitgliedsNr + ")"
+	}
+	req.ReferredByName = name
+	req.ReferredByCode = m.ReferralCode
 }
 
 // updateStatusRequest is the body for PATCH /api/v1/eegs/{eegID}/onboarding/{id}.
@@ -730,6 +800,7 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 			id                  uuid.UUID
 			zaehlpunkt          string
 			participationFactor float64
+			direction           string
 		}
 		var createdMPs []meterPointCreated
 
@@ -774,24 +845,31 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 				jsonError(w, fmt.Sprintf("failed to create meter point %s: %v", mp.Zaehlpunkt, err), http.StatusInternalServerError)
 				return
 			}
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO meter_point_registration_periods (eeg_id, zaehlpunkt, meter_point_id, registriert_seit, source)
-				 SELECT $1, $2, $3, $4, 'eda'
-				 WHERE NOT EXISTS (
-				   SELECT 1 FROM meter_point_registration_periods
-				   WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL
-				 )`,
-				eegID, mp.Zaehlpunkt, mpID, beitrittsDatum,
-			); err != nil {
-				slog.Error("failed to open registration period", "error", err, "zaehlpunkt", mp.Zaehlpunkt)
-				jsonError(w, fmt.Sprintf("failed to create meter point %s: %v", mp.Zaehlpunkt, err), http.StatusInternalServerError)
-				return
+			// Mit EDA-Anbindung beginnt der Registrierungszeitraum erst mit der Bestätigung
+			// durch den Netzbetreiber (UpdateRegistriertSeit). Ein hier schon eröffneter
+			// Zeitraum hätte das Beitrittsdatum statt des NB-Datums getragen und wäre bei
+			// abgelehnter Anmeldung offen liegen geblieben. Ohne EDA kommt keine Bestätigung,
+			// dort bleibt das Beitrittsdatum der Beginn.
+			if eeg.EdaMarktpartnerID == "" {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO meter_point_registration_periods (eeg_id, zaehlpunkt, meter_point_id, registriert_seit, source)
+					 SELECT $1, $2, $3, $4, 'eda'
+					 WHERE NOT EXISTS (
+					   SELECT 1 FROM meter_point_registration_periods
+					   WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL
+					 )`,
+					eegID, mp.Zaehlpunkt, mpID, beitrittsDatum,
+				); err != nil {
+					slog.Error("failed to open registration period", "error", err, "zaehlpunkt", mp.Zaehlpunkt)
+					jsonError(w, fmt.Sprintf("failed to create meter point %s: %v", mp.Zaehlpunkt, err), http.StatusInternalServerError)
+					return
+				}
 			}
 			factor := mp.ParticipationFactor
 			if factor <= 0 || factor > 100 {
 				factor = 100.0
 			}
-			createdMPs = append(createdMPs, meterPointCreated{id: mpID, zaehlpunkt: mp.Zaehlpunkt, participationFactor: factor})
+			createdMPs = append(createdMPs, meterPointCreated{id: mpID, zaehlpunkt: mp.Zaehlpunkt, participationFactor: factor, direction: direction})
 		}
 
 		// Mark onboarding as eda_sent
@@ -810,11 +888,13 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 				conversationID := uuid.New().String()
 				msgID := uuid.NewString()
 
-				direction := "CONSUMPTION"
-				for _, mp := range req.MeterPoints {
-					if mp.Zaehlpunkt == cmp.zaehlpunkt && mp.Direction == "GENERATION" {
-						direction = "GENERATION"
-					}
+				// Use the Energierichtung of the meter point row that was just
+				// created. Re-scanning the request body here let the sent XML and
+				// the stored Zählpunkt drift apart, which the Netzbetreiber answers
+				// with ABLEHNUNG_ECON / ResponseCode 104.
+				direction := cmp.direction
+				if direction == "" {
+					direction = "CONSUMPTION"
 				}
 
 				// Derive the Netzbetreiber-ID from the Zählpunkt prefix (first 8 chars = AT + 6-digit code).
@@ -853,7 +933,7 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 				          VALUES ($1, $2, 'EC_REQ_ONL', 'pending', $3, $4, $5, $6, $7, now(), now() + interval '60 days')
 				          RETURNING id`
 				err := tx.QueryRow(ctx, edaQ,
-					eegID, cmp.id, conversationID, cmp.zaehlpunkt, beitrittsDatum, cmp.participationFactor, "GC",
+					eegID, cmp.id, conversationID, cmp.zaehlpunkt, beitrittsDatum, cmp.participationFactor, h.eegRepo.ResolveShareType(r.Context(), eeg),
 				).Scan(&processID)
 				if err != nil {
 					slog.Error("failed to insert EDA process", "error", err, "zaehlpunkt", cmp.zaehlpunkt)
@@ -964,6 +1044,7 @@ func (h *OnboardingHandler) GetOnboardingByID(w http.ResponseWriter, r *http.Req
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
+	h.fillReferrer(r.Context(), req)
 	jsonOK(w, req)
 }
 
@@ -1069,6 +1150,20 @@ func (h *OnboardingHandler) sendAdminNotificationEmail(ctx context.Context, eegI
 		referralValue = fmt.Sprintf("Sonstiges: %s", req.ReferralSourceNote)
 	}
 	referralRow := fmt.Sprintf(`<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Aufmerksam geworden durch</td><td style="padding: 6px 0;">%s</td></tr>`, referralValue)
+
+	// Referral by an existing member (code or link): show who recruited the applicant.
+	h.fillReferrer(ctx, req)
+	if req.ReferredByName != "" {
+		who := html.EscapeString(req.ReferredByName)
+		if req.ReferredByCode != "" {
+			code := req.ReferredByCode
+			if len(code) == 8 {
+				code = code[:4] + "-" + code[4:]
+			}
+			who += " · Code " + html.EscapeString(code)
+		}
+		referralRow += fmt.Sprintf(`<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Empfohlen von Mitglied</td><td style="padding: 6px 0; font-weight: bold;">%s</td></tr>`, who)
+	}
 
 	for _, rcpt := range recipients {
 		htmlBody := fmt.Sprintf(htmlTemplate,
@@ -1193,10 +1288,27 @@ func (h *OnboardingHandler) ConfirmEmailVerification(w http.ResponseWriter, r *h
 		return
 	}
 
-	if time.Now().After(ev.ExpiresAt) {
-		jsonError(w, "Link ungültig oder abgelaufen.", http.StatusBadRequest)
-		return
-	}
+	// Reihenfolge ist wesentlich: Der "schon verifiziert"-Zweig muss VOR der
+	// Ablaufpruefung stehen.
+	//
+	// `expires_at` laeuft ab dem Versand der Mail, nicht ab dem Klick, und der
+	// Token steht als `?ev=` in der URL der Formularseite. Die Seite ist eine
+	// Server Component und loest den Token bei JEDEM Aufruf erneut ein — also
+	// auch bei Reload, Zurueck/Vorwaerts oder wenn ein mobiler Browser den Tab
+	// nach einem App-Wechsel neu laedt. Stand die Ablaufpruefung zuerst, lieferte
+	// jeder solche Aufruf spaeter als 30 Minuten nach dem Mailversand ein 400,
+	// das Frontend zeigte "Link ungueltig oder abgelaufen" und warf den Nutzer
+	// auf Schritt 1 zurueck — samt Verlust aller bereits eingegebenen Daten, denn
+	// der Formularstand liegt ausschliesslich in useState.
+	//
+	// Wer Zaehlpunktnummer und IBAN erst heraussuchen muss, ueberschreitet die
+	// 30 Minuten regelmaessig. Genau dieses Muster erzeugt Datensaetze mit
+	// gesetztem `verified_at`, aber ohne `onboarding_request`.
+	//
+	// Kein Sicherheitsverlust: Der Zweig gibt nur die Daten zurueck, die bei der
+	// ersten, fristgerechten Verifizierung ohnehin schon herausgegeben wurden,
+	// und `SubmitOnboarding` verlangt gar keinen Token. Die Frist schuetzt die
+	// erstmalige Verifizierung — die ist hier bereits erfolgt.
 	if ev.VerifiedAt != nil {
 		// Already verified — still return success with the data
 		jsonOK(w, map[string]any{
@@ -1205,6 +1317,10 @@ func (h *OnboardingHandler) ConfirmEmailVerification(w http.ResponseWriter, r *h
 			"name1": ev.Name1,
 			"name2": ev.Name2,
 		})
+		return
+	}
+	if time.Now().After(ev.ExpiresAt) {
+		jsonError(w, "Link ungültig oder abgelaufen.", http.StatusBadRequest)
 		return
 	}
 
@@ -1321,7 +1437,7 @@ func (h *OnboardingHandler) sendMagicTokenEmail(req *domain.OnboardingRequest, e
 <li>Wir prüfen Ihren Antrag und melden uns bei Ihnen</li>
 <li>Nach Genehmigung legen wir Ihr Mitgliedskonto an und stellen die EDA-Anmeldung beim Netzbetreiber</li>
 <li>Sie erhalten eine E-Mail mit dem Link zum Portal Ihres Netzbetreibers</li>
-<li>Dort aktivieren Sie den 15-Minuten-Takt und erteilen die Datenfreigabe für die Energiegemeinschaft</li>
+<li>Dort erteilen Sie die Datenfreigabe für die Energiegemeinschaft</li>
 <li>Sobald der Netzbetreiber die Anmeldung verarbeitet hat, beginnt die gemeinschaftliche Energieverrechnung</li>
 </ol>
 %s
@@ -1392,9 +1508,9 @@ func (h *OnboardingHandler) sendConversionEmail(req *domain.OnboardingRequest, e
 <h3 style="color: #1e293b; margin-top: 24px;">Was Sie jetzt tun müssen:</h3>
 <ol style="color: #475569; line-height: 2;">
   <li><strong>Melden Sie sich im Portal Ihres Netzbetreibers an</strong> (Link oben)</li>
-  <li><strong>Aktivieren Sie den 15-Minuten-Takt</strong> für Ihren Smartmeter</li>
   <li><strong>Erteilen Sie die Datenfreigabe</strong> für die Energiegemeinschaft %s</li>
 </ol>
+<p style="color: #475569; font-size: 14px;">Optional: Falls Ihr Zähler noch nicht im 15-Minuten-Takt misst, können Sie das im selben Portal aktivieren. Bei den meisten Zählern ist das bereits eingestellt.</p>
 <p style="color: #475569; font-size: 14px;"><strong>Bitte beachten Sie:</strong> Es kann einige Stunden dauern, bis die Anfrage auf Datenfreigabe im Portal Ihres Netzbetreibers aufscheint – in der Regel innerhalb von 24 Stunden.</p>
 <p style="color: #475569; font-size: 14px;">Sobald Ihr Netzbetreiber die Anmeldung verarbeitet hat, beginnt die gemeinschaftliche Energieverrechnung automatisch.</p>
 %s
@@ -1428,6 +1544,18 @@ func (h *OnboardingHandler) sendConversionEmail(req *domain.OnboardingRequest, e
 	return invoice.SendLogged(context.Background(), h.emailLogRepo, smtpCfg2, req.EegID, "onboarding_conversion", req.Email, subject, nil, nil, []byte(msgBuilder.String()))
 }
 
+const (
+	// reminderDelay is the wait before a reminder is due — measured from
+	// updated_at (eda_sent) or created_at (abandoned form). The abandoned-form
+	// mail says "more than 3 days"; keep both in sync.
+	reminderDelay = 72 * time.Hour
+
+	// abandonedReminderMaxAge bounds how old a verification row may be to still
+	// trigger a reminder. A sign-up started two weeks ago isn't a forgotten
+	// sign-up any more, and a mail about it reads like spam.
+	abandonedReminderMaxAge = 14 * 24 * time.Hour
+)
+
 // RunReminderCheck sends two kinds of 72-hour follow-up emails:
 //  1. eda_sent requests where the member hasn't confirmed NB data access yet.
 //  2. Abandoned email verifications: someone entered their email but never
@@ -1436,7 +1564,7 @@ func (h *OnboardingHandler) sendConversionEmail(req *domain.OnboardingRequest, e
 // Intended to be called from a background goroutine every hour.
 func (h *OnboardingHandler) RunReminderCheck(ctx context.Context) {
 	// 1. eda_sent reminders (existing logic)
-	reqs, err := h.onboardingRepo.FindNeedingReminder(ctx, 72*time.Hour)
+	reqs, err := h.onboardingRepo.FindNeedingReminder(ctx, reminderDelay)
 	if err != nil {
 		slog.Error("reminder check: query failed", "error", err)
 	} else {
@@ -1463,7 +1591,7 @@ func (h *OnboardingHandler) RunReminderCheck(ctx context.Context) {
 	}
 
 	// 2. Abandoned form reminders
-	abandoned, err := h.onboardingRepo.FindAbandonedEmailVerifications(ctx, 72*time.Hour)
+	abandoned, err := h.onboardingRepo.FindAbandonedEmailVerifications(ctx, reminderDelay, abandonedReminderMaxAge)
 	if err != nil {
 		slog.Error("reminder check: abandoned query failed", "error", err)
 		return
@@ -1477,10 +1605,11 @@ func (h *OnboardingHandler) RunReminderCheck(ctx context.Context) {
 			slog.Warn("reminder check: abandoned send failed", "email", a.Email, "error", err)
 			continue
 		}
-		if err := h.onboardingRepo.SetEmailVerifyReminderSent(ctx, a.EegID, a.Email); err != nil {
+		n, err := h.onboardingRepo.SetEmailVerifyReminderSent(ctx, a.EegID, a.Email)
+		if err != nil {
 			slog.Error("reminder check: SetEmailVerifyReminderSent failed", "id", a.ID, "error", err)
 		} else {
-			slog.Info("abandoned form reminder sent", "email", a.Email, "eeg_id", a.EegID)
+			slog.Info("abandoned form reminder sent", "email", a.Email, "eeg_id", a.EegID, "rows_marked", n)
 		}
 	}
 }
@@ -1527,9 +1656,9 @@ func (h *OnboardingHandler) sendReminderEmail(req *domain.OnboardingRequest, eeg
 %s
 <ol style="color: #475569; line-height: 2;">
   <li><strong>Melden Sie sich im Portal Ihres Netzbetreibers an</strong> (Link oben)</li>
-  <li><strong>Aktivieren Sie den 15-Minuten-Takt</strong> für Ihren Smartmeter (falls noch nicht geschehen)</li>
   <li><strong>Erteilen Sie die Datenfreigabe</strong> für die Energiegemeinschaft %s</li>
 </ol>
+<p style="color: #475569; font-size: 14px;">Optional: Falls Ihr Zähler noch nicht im 15-Minuten-Takt misst, können Sie das im selben Portal aktivieren.</p>
 <p style="color: #475569; font-size: 14px;">Falls die Anfrage noch nicht im Portal aufscheint: Es kann in Ausnahmefällen bis zu 24 Stunden dauern. Bitte prüfen Sie nochmals zu einem späteren Zeitpunkt.</p>
 <p style="color: #475569; font-size: 14px;">Bei Fragen wenden Sie sich bitte direkt an die Energiegemeinschaft.</p>
 <p style="margin: 24px 0;">

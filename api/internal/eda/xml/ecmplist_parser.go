@@ -63,8 +63,8 @@ func ParseECMPList(xmlPayload string) (*ECMPListResult, error) {
 	}
 
 	if doc.ProcessDir.ProcessDate != "" {
-		if t, err := parseCRDateTime(doc.ProcessDir.ProcessDate); err == nil {
-			res.ProcessDate = t.UTC()
+		if t, err := parseCRDateOnly(doc.ProcessDir.ProcessDate); err == nil {
+			res.ProcessDate = t
 		}
 	}
 
@@ -79,18 +79,18 @@ func ParseECMPList(xmlPayload string) (*ECMPListResult, error) {
 			ECShare:         td.ECShare,
 		}
 		if td.DateFrom != "" {
-			if t, err := parseCRDateTime(td.DateFrom); err == nil {
-				entry.DateFrom = t.UTC()
+			if t, err := parseCRDateOnly(td.DateFrom); err == nil {
+				entry.DateFrom = t
 			}
 		}
-		if td.DateTo != "" && td.DateTo != "9999-12-31" {
-			if t, err := parseCRDateTime(td.DateTo); err == nil {
-				entry.DateTo = t.UTC()
+		if td.DateTo != "" && !strings.HasPrefix(td.DateTo, "9999-12-31") {
+			if t, err := parseCRDateOnly(td.DateTo); err == nil {
+				entry.DateTo = t
 			}
 		}
 		if td.DateActivate != "" {
-			if t, err := parseCRDateTime(td.DateActivate); err == nil {
-				entry.DateActivate = t.UTC()
+			if t, err := parseCRDateOnly(td.DateActivate); err == nil {
+				entry.DateActivate = t
 			}
 		}
 		res.Entries = append(res.Entries, entry)
@@ -115,9 +115,9 @@ func currentTimeData(periods []xmlECMPListTimeData) xmlECMPListTimeData {
 		return xmlECMPListTimeData{}
 	}
 	best := periods[0]
-	bestOpen := best.DateTo == "" || best.DateTo == "9999-12-31"
+	bestOpen := best.DateTo == "" || strings.HasPrefix(best.DateTo, "9999-12-31")
 	for _, p := range periods[1:] {
-		open := p.DateTo == "" || p.DateTo == "9999-12-31"
+		open := p.DateTo == "" || strings.HasPrefix(p.DateTo, "9999-12-31")
 		switch {
 		case open && !bestOpen:
 			best, bestOpen = p, true

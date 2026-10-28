@@ -470,6 +470,13 @@ func (w *Worker) processInboundMessages(ctx context.Context, msgs []*types.Messa
 				if err := w.edaMsgRepo.UpdateProcessID(ctx, msgID, notifProc.ID); err != nil {
 					w.log.Warn("failed to set eda_process_id on CPNotification", "id", msgID, "process_id", notifProc.ID, "error", err)
 				}
+				// Keep the answer's ResponseCodes on the process too (they used to end up only
+				// in error_msg), so the UI and the operator mail can show what they mean.
+				if err := w.edaProcRepo.UpdateResponseCodes(ctx, notifProc.ID, notif.ResponseCodes); err != nil {
+					w.log.Warn("failed to save response codes on CPNotification", "process_id", notifProc.ID, "error", err)
+				} else if len(notif.ResponseCodes) > 0 {
+					notifProc.ResponseCodes = notif.ResponseCodes
+				}
 			}
 			// ABLEHNUNG_PT = edanet rejected our outbound message (e.g. ResponseCode 55 = unknown Zählpunkt).
 			// A rejection can carry more than one ResponseCode (e.g. 181+76 for EC_PODLIST) —
@@ -514,7 +521,7 @@ func (w *Worker) processInboundMessages(ctx context.Context, msgs []*types.Messa
 						"error", err,
 					)
 				} else if notifProc.MeterPointID != nil && notifProc.ParticipationFactor != nil {
-					if err := w.participationRepo.UpsertFactor(ctx, notifProc.EegID, *notifProc.MeterPointID, *notifProc.ParticipationFactor, "GC", time.Now(), ""); err != nil {
+					if err := w.participationRepo.UpsertFactor(ctx, notifProc.EegID, *notifProc.MeterPointID, *notifProc.ParticipationFactor, shareTypeOrDefault(notifProc.ShareType), time.Now(), ""); err != nil {
 						w.log.Warn("ANTWORT_CPF: failed to apply confirmed participation factor",
 							"process_id", notifProc.ID,
 							"meter_point_id", *notifProc.MeterPointID,
@@ -565,6 +572,7 @@ func (w *Worker) processInboundMessages(ctx context.Context, msgs []*types.Messa
 				"message_id", msg.ID,
 			)
 			w.storeError(ctx, nil, msg, fmt.Errorf("unhandled message type: %q", msg.Process))
+			w.notifyUnhandledInbound(ctx, msg)
 		}
 	}
 	return nil
@@ -1205,11 +1213,12 @@ func (w *Worker) processCPDocument(ctx context.Context, msgID uuid.UUID, msg *ty
 			newStatus = "rejected"
 			errMsg = result.MessageCode
 		} else {
-			// Unknown code — record it as a note but don't change status.
+			// Unknown code — don't change status, but tell the operator instead of only logging.
 			w.log.Info("CPDocument: unhandled MessageCode",
 				"message_code", result.MessageCode,
 				"conversation_id", result.ConversationID,
 			)
+			w.notifyUnknownProcessAnswer(ctx, proc, "CPDocument", result.MessageCode, nil)
 			return proc.EegID, nil
 		}
 	}
@@ -1363,11 +1372,28 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 		// CM_REV_SP rejected by NB.
 		newStatus = "rejected"
 		errMsg = fmt.Sprintf("AUFHEBUNG_CCMS_ABGEL response_codes=%v", result.ResponseCodes)
+	case "ABBRUCH_ECON":
+		newStatus, errMsg = w.abortProcess(ctx, proc, result.MessageCode, result.ResponseCodes)
 	default:
+		if strings.HasPrefix(result.MessageCode, "ABBRUCH") {
+			newStatus, errMsg = w.abortProcess(ctx, proc, result.MessageCode, result.ResponseCodes)
+			break
+		}
+		if strings.HasPrefix(result.MessageCode, "ANTWORT") {
+			// Other intermediate acknowledgements (like ANTWORT_ECON above): no status change,
+			// nothing the operator has to act on.
+			w.log.Info("CMNotification: intermediate ack",
+				"message_code", result.MessageCode,
+				"conversation_id", result.ConversationID,
+				"response_codes", result.ResponseCodes,
+			)
+			return proc.EegID, nil
+		}
 		w.log.Info("CMNotification: unhandled MessageCode",
 			"message_code", result.MessageCode,
 			"conversation_id", result.ConversationID,
 		)
+		w.notifyUnknownProcessAnswer(ctx, proc, "CMNotification", result.MessageCode, result.ResponseCodes)
 		return proc.EegID, nil
 	}
 
@@ -1377,8 +1403,22 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 		completedAt = &now
 	}
 
-	if err := w.edaProcRepo.UpdateStatus(ctx, proc.ID, newStatus, completedAt, errMsg); err != nil {
+	applied, err := w.edaProcRepo.UpdateStatusForward(ctx, proc.ID, newStatus, completedAt, errMsg)
+	if err != nil {
 		return uuid.Nil, fmt.Errorf("update EDA process status: %w", err)
+	}
+	if !applied {
+		// Der Prozess steht bereits auf einem hoeheren Status — typischerweise, weil
+		// ABSCHLUSS_ECON und ZUSTIMMUNG_ECON im selben Poll-Zyklus eintrafen und der
+		// Abschluss zuerst verarbeitet wurde. Die Nachricht ist damit erledigt.
+		w.log.Info("CMNotification: Statuswechsel verworfen (Prozess bereits weiter)",
+			"process_id", proc.ID,
+			"conversation_id", result.ConversationID,
+			"message_code", result.MessageCode,
+			"aktueller_status", proc.Status,
+			"verworfener_status", newStatus,
+		)
+		return proc.EegID, nil
 	}
 
 	w.log.Info("CMNotification: EDA process updated",
@@ -1409,6 +1449,22 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 	}
 
 	return proc.EegID, nil
+}
+
+// abortProcess handles ABBRUCH_ECON (and other ABBRUCH_* codes): the Netzbetreiber aborted a
+// running process, e.g. with code 203 "Zustimmung wurde entzogen" after the consent was
+// granted. Before, the message fell into the default branch — only the codes were stored, the
+// process stayed 'first_confirmed' and nobody was told. It is a final state like a rejection:
+// status 'rejected' (which also sends the operator mail), and for a registration the onboarding
+// request leaves the "Datenfreigabe ausstehend" reminder, as with ABLEHNUNG_ECON.
+func (w *Worker) abortProcess(ctx context.Context, proc *domain.EDAProcess, messageCode string, responseCodes []string) (string, string) {
+	if proc.ProcessType == "EC_REQ_ONL" && proc.MeterPointID != nil && *proc.MeterPointID != uuid.Nil {
+		if err := w.onboardingRepo.SetEDARejectedByMeterPoint(ctx, *proc.MeterPointID); err != nil {
+			w.log.Warn("failed to advance onboarding status after ABBRUCH",
+				"meter_point_id", *proc.MeterPointID, "error", err)
+		}
+	}
+	return "rejected", fmt.Sprintf("%s response_codes=%v", messageCode, responseCodes)
 }
 
 // processECMPList handles an incoming ECMPList message from the Netzbetreiber.
@@ -2028,7 +2084,7 @@ func (w *Worker) processCMRevoke(ctx context.Context, msgID uuid.UUID, msg *type
 		// No matching outbound process — this is an unsolicited revoke initiated by the
 		// Netzbetreiber (e.g. Zählpunkt-Lieferantenwechsel), not a confirmation of our
 		// own CM_REV_SP. Fall back to matching the meter point directly.
-		return w.processCMRevokeUnsolicited(ctx, result, isIMP)
+		return w.processCMRevokeUnsolicited(ctx, msgID, result, isIMP)
 	}
 
 	if err := w.edaMsgRepo.UpdateProcessID(ctx, msgID, proc.ID); err != nil {
@@ -2050,9 +2106,9 @@ func (w *Worker) processCMRevoke(ctx context.Context, msgID uuid.UUID, msg *type
 	// is marked "processed" despite the deregistration never having been applied, and
 	// nothing about the member/meter-point view will indicate anything went wrong.
 	if result.ConsentEnd != "" && proc.MeterPointID != nil && *proc.MeterPointID != uuid.Nil {
-		consentEndDate, parseErr := time.Parse("2006-01-02", result.ConsentEnd)
-		if parseErr != nil {
-			return uuid.Nil, fmt.Errorf("CMRevoke: invalid ConsentEnd %q: %w", result.ConsentEnd, parseErr)
+		consentEndDate, ok := result.ConsentEndDate()
+		if !ok {
+			return uuid.Nil, fmt.Errorf("CMRevoke: invalid ConsentEnd %q", result.ConsentEnd)
 		}
 		if err := w.meterPointRepo.UpdateAbgemeldetAm(ctx, *proc.MeterPointID, proc.EegID, proc.Zaehlpunkt, consentEndDate.UTC(), errMsg, "eda"); err != nil {
 			return uuid.Nil, fmt.Errorf("CMRevoke: set abgemeldet_am on meter point %s: %w", *proc.MeterPointID, err)
@@ -2085,10 +2141,16 @@ func (w *Worker) processCMRevoke(ctx context.Context, msgID uuid.UUID, msg *type
 
 // processCMRevokeUnsolicited handles a CMRevoke for which no matching outbound
 // eda_process exists — the Netzbetreiber revoked consent on its own initiative
-// (e.g. a Zählpunkt-Lieferantenwechsel resets EEG participation consent) rather than
-// confirming a CM_REV_SP we sent. Matches the meter point directly by Zählpunkt,
+// (e.g. a Zählpunkt-Lieferantenwechsel resets EEG participation consent, or the meter no
+// longer provides quarter-hour values) or the customer withdrew it at the Netzbetreiber,
+// rather than confirming a CM_REV_SP we sent. Matches the meter point directly by Zählpunkt,
 // verified against the stored ConsentId to avoid acting on a stale/unrelated message.
-func (w *Worker) processCMRevokeUnsolicited(ctx context.Context, result *edaxml.CMRevokeDoc, isIMP bool) (uuid.UUID, error) {
+//
+// Every outcome reaches the operator by mail: a revoke that cannot be matched, one whose end
+// date cannot be read, and both the Netzbetreiber- and the customer-initiated variant. The
+// open EC_REQ_ONL of the Zählpunkt is closed as well — left on 'confirmed', it made
+// HasOpenRegistration refuse every new Anmeldung.
+func (w *Worker) processCMRevokeUnsolicited(ctx context.Context, msgID uuid.UUID, result *edaxml.CMRevokeDoc, isIMP bool) (uuid.UUID, error) {
 	mp, err := w.meterPointRepo.GetByZaehlpunkt(ctx, result.MeteringPoint)
 	if err != nil || mp.ConsentID == "" || mp.ConsentID != result.ConsentID {
 		w.log.Warn("CMRevoke: no matching EDA process or meter point found",
@@ -2096,119 +2158,52 @@ func (w *Worker) processCMRevokeUnsolicited(ctx context.Context, result *edaxml.
 			"consent_id", result.ConsentID,
 			"metering_point", result.MeteringPoint,
 		)
+		storedConsentID := ""
+		if err == nil {
+			storedConsentID = mp.ConsentID
+		}
+		w.notifyUnmatchedRevoke(ctx, result, storedConsentID)
 		return uuid.Nil, nil
 	}
 
 	reason := result.ReasonText()
 
-	// A message we can't act on, or a failed write, must surface as an error (routing
-	// to the eda_errors dead-letter table) instead of being warn-logged and swallowed —
-	// otherwise the message is marked "processed" despite the deregistration never
-	// having been applied, silently leaving the meter point looking active.
-	if result.ConsentEnd == "" {
-		return uuid.Nil, fmt.Errorf("CMRevoke: unsolicited revoke for meter point %s has no ConsentEnd — cannot close registration period", mp.ID)
-	}
-	consentEndDate, parseErr := time.Parse("2006-01-02", result.ConsentEnd)
-	if parseErr != nil {
-		return uuid.Nil, fmt.Errorf("CMRevoke: invalid ConsentEnd %q: %w", result.ConsentEnd, parseErr)
-	}
-
-	if err := w.meterPointRepo.UpdateAbgemeldetAm(ctx, mp.ID, mp.EegID, mp.Zaehlpunkt, consentEndDate.UTC(), reason, "eda"); err != nil {
-		return uuid.Nil, fmt.Errorf("CMRevoke: set abgemeldet_am (unsolicited) on meter point %s: %w", mp.ID, err)
-	}
-	w.log.Info("CMRevoke: abgemeldet_am set on meter point (unsolicited Netzbetreiber revoke)",
-		"meter_point_id", mp.ID, "message_code", result.MessageCode,
-		"consent_end", result.ConsentEnd, "reason", reason)
-
-	if isIMP {
-		if eeg, eegErr := w.eegRepo.GetByIDInternal(ctx, mp.EegID); eegErr == nil {
-			go w.sendUnsolicitedRevokeNotification(context.WithoutCancel(ctx), mp, eeg, result, consentEndDate)
+	var abgemeldetAm *time.Time
+	if consentEndDate, ok := result.ConsentEndDate(); ok {
+		end := effectiveRevokeEnd(consentEndDate, mp.RegistriertSeit)
+		// A failed write must surface as an error (eda_errors dead-letter) rather than
+		// being swallowed — otherwise the message is marked "processed" although the
+		// deregistration was never applied.
+		if err := w.meterPointRepo.UpdateAbgemeldetAm(ctx, mp.ID, mp.EegID, mp.Zaehlpunkt, end, reason, "eda"); err != nil {
+			return uuid.Nil, fmt.Errorf("CMRevoke: set abgemeldet_am (unsolicited) on meter point %s: %w", mp.ID, err)
 		}
+		abgemeldetAm = &end
+		w.log.Info("CMRevoke: abgemeldet_am set on meter point (unsolicited revoke)",
+			"meter_point_id", mp.ID, "message_code", result.MessageCode,
+			"consent_end", result.ConsentEnd, "abgemeldet_am", end.Format("2006-01-02"), "reason", reason)
+	} else {
+		// Unreadable ConsentEnd: do not deregister, but still tell the operator.
+		w.log.Warn("CMRevoke: unsolicited revoke without a readable ConsentEnd — Zählpunkt not deregistered",
+			"meter_point_id", mp.ID, "metering_point", result.MeteringPoint, "consent_end", result.ConsentEnd)
+	}
+
+	errMsg := fmt.Sprintf("Anmeldung durch Netzbetreiber aufgehoben (%s): %s", result.MessageCode, reason)
+	if !isIMP {
+		errMsg = fmt.Sprintf("Zustimmung beim Netzbetreiber widerrufen (%s)", result.MessageCode)
+	}
+	closed, err := w.edaProcRepo.CloseOpenRegistrations(ctx, mp.EegID, mp.Zaehlpunkt, errMsg)
+	if err != nil {
+		w.log.Warn("CMRevoke: failed to close open registration", "meter_point_id", mp.ID, "error", err)
+	} else if len(closed) > 0 {
+		w.linkMessageToProcess(ctx, msgID, closed[0])
+		w.log.Info("CMRevoke: open registration closed", "meter_point_id", mp.ID, "process_ids", closed)
+	}
+
+	if eeg, eegErr := w.eegRepo.GetByIDInternal(ctx, mp.EegID); eegErr == nil {
+		go w.sendRevokeNotice(context.WithoutCancel(ctx), mp, eeg, result, isIMP, abgemeldetAm, len(closed))
 	}
 
 	return mp.EegID, nil
-}
-
-// sendUnsolicitedRevokeNotification informs the operator when the Netzbetreiber has revoked a
-// meter point's EEG-participation consent on its own initiative (isIMP variants of CMRevoke)
-// without a matching outbound CM_REV_SP from us — typically because a Zählpunkt-Lieferantenwechsel
-// resets third-party consents. Unlike sendEDAErrorNotification, this does not reference a
-// (non-existent) eda_process and explains the situation in plain language instead of reusing the
-// generic process-failure template. Called in a goroutine, non-blocking.
-func (w *Worker) sendUnsolicitedRevokeNotification(ctx context.Context, mp *domain.MeterPoint, eeg *domain.EEG, result *edaxml.CMRevokeDoc, consentEnd time.Time) {
-	if eeg.SMTPHost == "" || eeg.SMTPFrom == "" {
-		w.log.Warn("unsolicited revoke notification: no SMTP configured for EEG — skipping",
-			"eeg_id", eeg.ID,
-			"meter_point_id", mp.ID,
-		)
-		return
-	}
-	memberName := ""
-	if member, mErr := w.memberRepo.GetByID(ctx, mp.MemberID); mErr == nil {
-		memberName = member.Name1
-		if member.Name2 != "" {
-			memberName = member.Name2 + " " + member.Name1
-		}
-	}
-
-	reasonText := result.ReasonText()
-	// Fixed ReasonKey 1-3 comes with a defined meaning; append any accompanying free text
-	// from the Netzbetreiber (spec only requires it for key 0, but some send it anyway).
-	codeDetail := fmt.Sprintf("ReasonKey %d", result.ReasonKey)
-	if result.Reason != "" && result.Reason != reasonText {
-		codeDetail += fmt.Sprintf(", Rohtext %q", result.Reason)
-	}
-	codeDetail += fmt.Sprintf(", MessageCode %s", result.MessageCode)
-
-	subject := fmt.Sprintf("[EDA Hinweis] Zählpunkt %s vom Netzbetreiber aus der Gemeinschaft ausgetragen", mp.Zaehlpunkt)
-	htmlBody := fmt.Sprintf(`<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"></head>
-<body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; color: #1e293b;">
-<h2 style="color: #b45309;">Zählpunkt vom Netzbetreiber ausgetragen</h2>
-<p>Der Netzbetreiber hat die Teilnahme des folgenden Zählpunkts an der Energiegemeinschaft <strong>%s</strong> von sich aus beendet — nicht auf unsere Veranlassung (kein CM_REV_SP von uns vorausgegangen).</p>
-<table style="border-collapse: collapse; width: 100%%; font-size: 14px;">
-  <tr><td style="padding: 6px 12px; background: #f1f5f9; font-weight: 600; width: 40%%;">Mitglied</td>
-      <td style="padding: 6px 12px;">%s</td></tr>
-  <tr><td style="padding: 6px 12px; background: #f1f5f9; font-weight: 600;">Zählpunkt</td>
-      <td style="padding: 6px 12px;"><code>%s</code></td></tr>
-  <tr><td style="padding: 6px 12px; background: #f1f5f9; font-weight: 600;">Energierichtung</td>
-      <td style="padding: 6px 12px;">%s</td></tr>
-  <tr><td style="padding: 6px 12px; background: #f1f5f9; font-weight: 600;">Abgemeldet zum</td>
-      <td style="padding: 6px 12px; color: #b45309; font-weight: 600;">%s</td></tr>
-  <tr><td style="padding: 6px 12px; background: #f1f5f9; font-weight: 600;">Grund laut Netzbetreiber</td>
-      <td style="padding: 6px 12px;">%s<br><span style="color: #64748b; font-size: 12px;">%s</span></td></tr>
-</table>
-<p style="margin-top: 16px;">Der Zählpunkt wurde im System bereits automatisch mit diesem Datum als abgemeldet markiert (siehe Registrierungshistorie auf der Zählpunkt-Seite). Es ist daher <strong>keine weitere Aktion nötig</strong> — außer die Abmeldung war ungewollt: In dem Fall muss der Zählpunkt über eine neue Online-Anmeldung (EC_REQ_ONL) erneut bei der Gemeinschaft angemeldet werden.</p>
-<hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
-<p style="color: #94a3b8; font-size: 12px;">Diese Nachricht wurde automatisch generiert.</p>
-</body>
-</html>`, eeg.DisplayNameOrName(), func() string {
-		if memberName != "" {
-			return memberName
-		}
-		return "(unbekannt)"
-	}(), mp.Zaehlpunkt, mp.Energierichtung, consentEnd.Format("02.01.2006"), reasonText, codeDetail)
-
-	var msgBuilder strings.Builder
-	msgBuilder.WriteString(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), eeg.SMTPFrom, subject))
-	msgBuilder.WriteString("MIME-Version: 1.0\r\n")
-	msgBuilder.WriteString("Content-Type: text/html; charset=utf-8\r\n")
-	msgBuilder.WriteString("\r\n")
-	msgBuilder.WriteString(htmlBody)
-
-	smtpCfg := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
-	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfg, eeg.ID, "eda_unsolicited_revoke", eeg.SMTPFrom, subject, nil, nil, []byte(msgBuilder.String())); err != nil {
-		w.log.Warn("unsolicited revoke notification email failed", "meter_point_id", mp.ID, "error", err)
-		return
-	}
-	w.log.Info("unsolicited revoke notification sent",
-		"meter_point_id", mp.ID,
-		"zaehlpunkt", mp.Zaehlpunkt,
-		"message_code", result.MessageCode,
-		"reason_key", result.ReasonKey,
-		"consent_end", consentEnd.Format("2006-01-02"),
-	)
 }
 
 // sendEDAErrorNotification emails the EEG operator when an EDA process reaches
@@ -2282,6 +2277,7 @@ func (w *Worker) sendEDAErrorNotification(ctx context.Context, proc *domain.EDAP
 	msgBuilder.WriteString(htmlBody)
 
 	smtpCfgEDA := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	waitNoticeSlot()
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfgEDA, eeg.ID, "eda_error", eeg.SMTPFrom, subject, nil, nil, []byte(msgBuilder.String())); err != nil {
 		w.log.Warn("EDA error notification email failed",
 			"process_id", proc.ID,
@@ -2551,4 +2547,14 @@ func (w *Worker) sendAnmeldungConfirmationEmail(ctx context.Context, meterPointI
 	} else {
 		w.log.Info("anmeldung confirmation email sent", "member_id", member.ID, "zaehlpunkt", zaehlpunkt)
 	}
+}
+
+// shareTypeOrDefault returns the ShareType recorded on the EDA process (what was
+// actually sent as ECType); processes created before ShareType was derived from the
+// Gemeinschaftstyp may have it empty.
+func shareTypeOrDefault(s string) string {
+	if s == "" {
+		return "GC"
+	}
+	return s
 }

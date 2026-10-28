@@ -1,3 +1,5 @@
+import { clientIP } from "@/lib/client-ip";
+
 const API = process.env.API_INTERNAL_URL || "http://localhost:8080";
 
 export async function POST(
@@ -6,10 +8,6 @@ export async function POST(
 ) {
   const params = await context.params;
 const body = await request.json();
-  const ip =
-    request.headers.get("x-forwarded-for") ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
 
   const res = await fetch(
     `${API}/api/v1/public/eegs/${params.eegId}/onboarding`,
@@ -17,11 +15,11 @@ const body = await request.json();
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Real-IP": ip,
+        "X-Real-IP": clientIP(request),
       },
       body: JSON.stringify(body),
     }
   );
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   return Response.json(data, { status: res.status });
 }

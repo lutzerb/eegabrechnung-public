@@ -39,7 +39,6 @@ export function TeilnahmefaktorSection({
         body: JSON.stringify({
           zaehlpunkt,
           participation_factor: parseFloat(factor),
-          share_type: "GC",
           energy_direction: energyDirection,
           valid_from: validFrom,
         }),

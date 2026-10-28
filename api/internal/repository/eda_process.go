@@ -147,6 +147,42 @@ func (r *EDAProcessRepository) UpdateStatus(ctx context.Context, id uuid.UUID, s
 	return err
 }
 
+// edaStatusRank ordnet jeden Prozessstatus einer Rangstufe zu. Ein Statuswechsel
+// wird nur geschrieben, wenn er den Rang erhoeht — so kann eine spaet zugestellte
+// Nachricht einen bereits weiter fortgeschrittenen Prozess nicht zurueckwerfen.
+//
+//	pending 0 → sent 1 → first_confirmed 2 → confirmed 3 → completed 4
+//	rejected 5 ist endgueltig; 'error' zaehlt bewusst als 0 (wiederholbar).
+const edaStatusRank = `CASE %s
+	WHEN 'pending'         THEN 0
+	WHEN 'sent'            THEN 1
+	WHEN 'first_confirmed' THEN 2
+	WHEN 'confirmed'       THEN 3
+	WHEN 'completed'       THEN 4
+	WHEN 'rejected'        THEN 5
+	ELSE 0 END`
+
+// UpdateStatusForward verhaelt sich wie UpdateStatus, schreibt aber nur, wenn der
+// neue Status einen hoeheren Rang hat als der aktuell gespeicherte. Rueckgabewert
+// meldet, ob die Zeile tatsaechlich geaendert wurde (false = verworfen).
+//
+// Hintergrund: ABSCHLUSS_ECON und ZUSTIMMUNG_ECON treffen beim Netzbetreiber
+// regelmaessig im selben Poll-Zyklus ein, wenige Millisekunden auseinander und in
+// verkehrter Reihenfolge. Ohne diese Pruefung setzt die spaeter verarbeitete
+// ZUSTIMMUNG_ECON einen bereits auf 'confirmed' stehenden Prozess zurueck auf
+// 'first_confirmed' und loescht completed_at.
+func (r *EDAProcessRepository) UpdateStatusForward(ctx context.Context, id uuid.UUID, status string, completedAt *time.Time, errMsg string) (bool, error) {
+	q := `UPDATE eda_processes
+	      SET status = $1, completed_at = $2, error_msg = $3, updated_at = now()
+	      WHERE id = $4
+	        AND ` + fmt.Sprintf(edaStatusRank, "status") + ` < ` + fmt.Sprintf(edaStatusRank, "$1")
+	tag, err := r.db.Exec(ctx, q, status, completedAt, errMsg, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // ListSentReqPTByZaehlpunkt returns all CR_REQ_PT processes in "sent" status for a given
 // Zählpunkt within one EEG, most recently initiated first. Used to auto-complete the right
 // process when a DATEN_CRMSG (ConsumptionRecord) arrives — a Zählpunkt can have several
@@ -249,6 +285,50 @@ func (r *EDAProcessRepository) HasPendingABM(ctx context.Context, eegID uuid.UUI
 		  AND status NOT IN ('rejected', 'error', 'completed')
 	`, eegID, zaehlpunkt).Scan(&count)
 	return count > 0, err
+}
+
+// CloseOpenRegistrations finishes every EC_REQ_ONL of a Zählpunkt in this EEG that is not yet
+// in a final state (rejected/error/completed), as status 'completed' with errMsg. Used when the
+// Netzbetreiber ends a participation on its own (unsolicited CMRevoke): the matching
+// registration stays 'confirmed' or 'first_confirmed' otherwise, and HasOpenRegistration then
+// blocks every new Anmeldung for that Zählpunkt. completed_at keeps an existing value
+// (ABSCHLUSS_ECON) and is only filled when still empty. Returns the IDs of the closed processes.
+func (r *EDAProcessRepository) CloseOpenRegistrations(ctx context.Context, eegID uuid.UUID, zaehlpunkt, errMsg string) ([]uuid.UUID, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE eda_processes
+		   SET status = 'completed', completed_at = COALESCE(completed_at, now()),
+		       error_msg = $3, updated_at = now()
+		 WHERE eeg_id = $1
+		   AND zaehlpunkt = $2
+		   AND process_type = 'EC_REQ_ONL'
+		   AND status NOT IN ('rejected', 'error', 'completed')
+		RETURNING id`, eegID, zaehlpunkt, errMsg)
+	if err != nil {
+		return nil, fmt.Errorf("close open registrations: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// UpdateResponseCodes stores the ResponseCodes of a Netzbetreiber answer without touching
+// meter_owner_name / portal_approval_url (unlike UpdateResponseInfo, which CMNotifications use).
+func (r *EDAProcessRepository) UpdateResponseCodes(ctx context.Context, id uuid.UUID, responseCodes []string) error {
+	if len(responseCodes) == 0 {
+		return nil
+	}
+	_, err := r.db.Exec(ctx,
+		`UPDATE eda_processes SET response_codes = $1, updated_at = now() WHERE id = $2`,
+		responseCodes, id,
+	)
+	return err
 }
 
 // HasPendingFactorChangeToday returns true if there is already a PRTFACT_CHG

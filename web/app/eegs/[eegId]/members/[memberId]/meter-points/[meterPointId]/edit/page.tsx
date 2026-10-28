@@ -3,6 +3,8 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { getEEG, getMember, getMeterPoint, getMeterPointHistory, updateMeterPoint, MeterPointHistory } from "@/lib/api";
+import { getMeterPointAnlage, updateMeterPointAnlage, MeterPointAnlage } from "@/lib/api";
+import { parseDecimalInput } from "@/lib/decimal-input";
 import { buildRegistrationTimeline } from "./registration-timeline";
 import Link from "next/link";
 import { TeilnahmefaktorSection } from "./TeilnahmefaktorSection";
@@ -56,6 +58,18 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
   }
   const timeline = buildRegistrationTimeline(history.periods || [], history.processes || []);
 
+  // Anlagendaten (kWp, Speicher) nur für Einspeise-Zählpunkte. Konnten sie nicht
+  // geladen werden, bleiben die Felder weg, damit Speichern nichts leert.
+  let anlage: MeterPointAnlage | null = null;
+  if (mp.energierichtung === "GENERATION") {
+    try {
+      anlage = await getMeterPointAnlage(session.accessToken!, eegId, meterPointId);
+    } catch {
+      // Non-critical — the edit form still works without the Anlage fields.
+    }
+  }
+  const fmtDezimal = (v: number | null) => (v == null ? "" : String(v).replace(".", ","));
+
   async function updateMeterPointAction(formData: FormData) {
     "use server";
     const session = await auth();
@@ -79,6 +93,12 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
       : abgemeldet_am_raw;
 
     try {
+      const anlageNeu: MeterPointAnlage | null = formData.has("pv_kwp")
+        ? {
+            pv_kwp: parseDecimalInput(formData.get("pv_kwp"), "PV-Leistung"),
+            speicher_kwh: parseDecimalInput(formData.get("speicher_kwh"), "Speicher"),
+          }
+        : null;
       await updateMeterPoint(session.accessToken!, eegId, meterPointId, {
         zaehlpunkt: mp!.zaehlpunkt,
         energierichtung,
@@ -94,6 +114,9 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
         plz,
         ort,
       });
+      if (anlageNeu) {
+        await updateMeterPointAnlage(session.accessToken!, eegId, meterPointId, anlageNeu);
+      }
     } catch (err: unknown) {
       const msg = (err as { message?: string }).message || "Aktualisierung fehlgeschlagen.";
       redirect(`/eegs/${eegId}/members/${memberId}/meter-points/${meterPointId}/edit?error=${encodeURIComponent(msg)}`);
@@ -310,6 +333,52 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
               </div>
             </div>
           </div>
+
+          {anlage && (
+            <div className="border-t border-slate-100 pt-4 space-y-4">
+              <div>
+                <p className="text-sm font-medium text-slate-700">Anlage (optional)</p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Für die Summe der installierten Leistung der Gemeinschaft (Einstellungen → Now-Cast).
+                  Leer = unbekannt, 0 = keine.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className={labelClass} htmlFor="pv_kwp">PV-Leistung</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      id="pv_kwp"
+                      name="pv_kwp"
+                      defaultValue={fmtDezimal(anlage.pv_kwp)}
+                      placeholder="z. B. 9,8"
+                      className={`${inputClass} pr-12`}
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">kWp</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1">Modulleistung laut Anlagendaten; nur bei PV.</p>
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="speicher_kwh">Speicher</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      id="speicher_kwh"
+                      name="speicher_kwh"
+                      defaultValue={fmtDezimal(anlage.speicher_kwh)}
+                      placeholder="z. B. 10"
+                      className={`${inputClass} pr-12`}
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">kWh</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1">Nutzbare Kapazität eines Batteriespeichers.</p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <script dangerouslySetInnerHTML={{ __html: `

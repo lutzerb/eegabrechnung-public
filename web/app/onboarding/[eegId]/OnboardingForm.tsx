@@ -1,7 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { validateIBAN, validateBIC, validateZaehlpunkt, validateUIDNummer, formatIBAN, NetzbetreiberContext } from "@/lib/validation";
+import { alignMeterPointDirections, countChangedFilledRows } from "@/lib/onboarding-meter-points";
+
+// Optional draft autosave (prop draftAutosave, env ONBOARDING_DRAFT_AUTOSAVE).
+//
+// Without it the form state lives only in useState: whoever reloads the page —
+// or loses the tab on a phone while looking up the Zählpunkt number and IBAN —
+// starts over with empty fields. That pattern produces verified e-mail addresses
+// that never turn into an application.
+//
+// localStorage rather than sessionStorage: people who abandon the form tend to
+// come back on a different day, and sessionStorage dies with the tab.
+const DRAFT_VERSION = 1;
+const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function draftKey(eegId: string): string {
+  return `eeg-onboarding-draft:${eegId}`;
+}
 
 interface MeterPointEntry {
   zaehlpunkt: string;
@@ -33,6 +50,29 @@ interface FormData {
   meterPoints: MeterPointEntry[];
   referralSource: string;
   referralSourceNote: string;
+  referralCodeInput: string;
+}
+
+interface StoredDraft {
+  v: number;
+  savedAt: number;
+  step: number;
+  data: FormData;
+}
+
+function emptyMeterPoint(direction = "CONSUMPTION"): MeterPointEntry {
+  return { zaehlpunkt: "", direction, generationType: "", participationFactor: 100, strasse: "", plz: "", ort: "" };
+}
+
+// A draft is only kept once something was actually typed. name1/name2 and email
+// are left out because they are prefilled by the server after verification —
+// otherwise merely opening the page would create a draft.
+function draftHasContent(d: FormData): boolean {
+  return Boolean(
+    d.vorname || d.nachname || d.phone || d.strasse || d.plz || d.ort ||
+    d.iban || d.bic || d.uidNummer ||
+    d.meterPoints.some((mp) => (mp.zaehlpunkt || "").trim() !== "")
+  );
 }
 
 interface PublicDocument {
@@ -56,9 +96,13 @@ interface Props {
   // Never resolved/validated client-side — only carried through to the submit
   // body; the server silently ignores an invalid code.
   referralCode?: string;
+  // Whether "Mitglieder werben Mitglieder" is active for this EEG (shows the optional code field).
+  referralEnabled?: boolean;
   verifiedEmail?: string;
   verifiedName1?: string;
   verifiedName2?: string;
+  // Keep the form state in localStorage for 7 days (see DRAFT_VERSION above). Default off.
+  draftAutosave?: boolean;
   // Netzbetreiber-plausibility check for entered Zählpunkte (see lib/validation.ts).
   gemeinschaftTyp?: string;
   edaNetzbetreiberId?: string;
@@ -145,6 +189,7 @@ export default function OnboardingForm({
   documents = [],
   referralOptions = [],
   referralCode,
+  referralEnabled = false,
   verifiedEmail,
   verifiedName1,
   verifiedName2,
@@ -152,6 +197,7 @@ export default function OnboardingForm({
   edaNetzbetreiberId,
   knownNetzbetreiberPrefixes,
   netzbetreiberOverrides,
+  draftAutosave = false,
 }: Props) {
   const netzbetreiberContext: NetzbetreiberContext | undefined =
     gemeinschaftTyp && knownNetzbetreiberPrefixes && knownNetzbetreiberPrefixes.length > 0
@@ -188,30 +234,182 @@ export default function OnboardingForm({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   })();
 
-  const [formData, setFormData] = useState<FormData>({
-    vorname: "",
-    nachname: "",
-    name1: verifiedName1 || "",
-    name2: verifiedName2 || "",
-    email: verifiedEmail || "",
-    phone: "",
-    strasse: "",
-    plz: "",
-    ort: "",
-    iban: "",
-    bic: "",
-    memberType: "CONSUMER",
-    businessRole: "privat",
-    useVat: false,
-    uidNummer: "",
-    beitrittsDatum: tomorrowISO,
-    meterPoints: [{ zaehlpunkt: "", direction: "CONSUMPTION", generationType: "", participationFactor: 100, strasse: "", plz: "", ort: "" }],
-    referralSource: referralCode ? "Empfehlung von einem Mitglied" : "",
-    referralSourceNote: "",
-  });
+  function makeEmptyForm(): FormData {
+    return {
+      vorname: "",
+      nachname: "",
+      name1: verifiedName1 || "",
+      name2: verifiedName2 || "",
+      email: verifiedEmail || "",
+      phone: "",
+      strasse: "",
+      plz: "",
+      ort: "",
+      iban: "",
+      bic: "",
+      memberType: "CONSUMER",
+      businessRole: "privat",
+      useVat: false,
+      uidNummer: "",
+      beitrittsDatum: tomorrowISO,
+      meterPoints: [emptyMeterPoint()],
+      referralSource: referralCode ? "Empfehlung von einem Mitglied" : "",
+      referralSourceNote: "",
+      referralCodeInput: referralCode || "",
+    };
+  }
+
+  const [formData, setFormData] = useState<FormData>(makeEmptyForm);
+  // Notice in step 3 when a member type change altered the direction of meter points
+  // that were already filled in.
+  const [directionHint, setDirectionHint] = useState(false);
+
+  // Restore. Deliberately in an effect and not in the useState initializer: the
+  // page is rendered on the server, reading localStorage there would cause a
+  // hydration mismatch.
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftLoaded = useRef(false);
+
+  useEffect(() => {
+    if (!draftAutosave) {
+      // Switched off: don't keep personal data from an earlier visit around.
+      try {
+        window.localStorage.removeItem(draftKey(eegId));
+      } catch {
+        /* nothing to do */
+      }
+      return;
+    }
+    draftLoaded.current = true;
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(draftKey(eegId));
+    } catch {
+      return; // private mode etc. — no autosave then
+    }
+    if (!raw) return;
+    try {
+      const d = JSON.parse(raw) as StoredDraft;
+      if (d.v !== DRAFT_VERSION) throw new Error("version");
+      if (typeof d.savedAt !== "number" || Date.now() - d.savedAt > DRAFT_TTL_MS) throw new Error("stale");
+      if (!d.data || !Array.isArray(d.data.meterPoints)) throw new Error("shape");
+      // Shared device: does the draft belong to someone else?
+      if (
+        verifiedEmail && d.data.email &&
+        d.data.email.trim().toLowerCase() !== verifiedEmail.trim().toLowerCase()
+      ) {
+        throw new Error("other-person");
+      }
+      setFormData((prev) => {
+        const restored: FormData = {
+          ...prev,
+          ...d.data,
+          // Entries from older drafts may lack newer fields.
+          meterPoints: d.data.meterPoints.map((mp) => ({ ...emptyMeterPoint(), ...mp })),
+          // Verified values and the ?ref= code come from the server and win.
+          email: verifiedEmail || d.data.email || prev.email,
+          name1: verifiedName1 || d.data.name1 || prev.name1,
+          name2: verifiedName2 || d.data.name2 || prev.name2,
+          referralCodeInput: referralCode || d.data.referralCodeInput || prev.referralCodeInput,
+        };
+        // Drafts saved before this fix can hold a producer with a consumption row.
+        return { ...restored, meterPoints: alignMeterPointDirections(restored.memberType, restored.meterPoints) };
+      });
+      // Without verification step 1 stays — the way still leads through the
+      // confirmation mail, the draft doesn't shortcut it.
+      if (verifiedEmail && d.step >= 2 && d.step <= 4) setStep(d.step);
+      setDraftRestored(true);
+    } catch {
+      try {
+        window.localStorage.removeItem(draftKey(eegId));
+      } catch {
+        /* nothing to do */
+      }
+    }
+    // Only on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Save, lightly debounced — otherwise every keystroke writes to storage.
+  useEffect(() => {
+    if (!draftAutosave || !draftLoaded.current) return; // never overwrite before loading
+    if (step >= 5) return; // success page
+    const t = setTimeout(() => {
+      try {
+        if (!draftHasContent(formData)) {
+          window.localStorage.removeItem(draftKey(eegId));
+          return;
+        }
+        // Without verification the current step means nothing: the page then
+        // always starts on 1, and restoring deliberately skips the step. Writing
+        // that 1 back would lose the saved progress on every visit without a
+        // working ?ev= (bookmark, history, a mobile browser shortening the URL).
+        // So keep the previously saved step if it was further along.
+        let stepToStore = step;
+        if (!verifiedEmail) {
+          try {
+            const prevRaw = window.localStorage.getItem(draftKey(eegId));
+            if (prevRaw) {
+              const prev = JSON.parse(prevRaw) as StoredDraft;
+              if (typeof prev.step === "number" && prev.step > stepToStore) {
+                stepToStore = prev.step;
+              }
+            }
+          } catch {
+            /* unreadable — use the current step */
+          }
+        }
+        const draft: StoredDraft = { v: DRAFT_VERSION, savedAt: Date.now(), step: stepToStore, data: formData };
+        window.localStorage.setItem(draftKey(eegId), JSON.stringify(draft));
+      } catch {
+        /* quota or private mode — autosave is a convenience */
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [draftAutosave, formData, step, eegId, verifiedEmail]);
+
+  function discardDraft() {
+    try {
+      window.localStorage.removeItem(draftKey(eegId));
+    } catch {
+      /* nothing to do */
+    }
+    setFormData(makeEmptyForm());
+    setFieldErrors({});
+    setDraftRestored(false);
+    setStep(verifiedEmail ? 2 : 1);
+  }
+
+  const [referralCodeValid, setReferralCodeValid] = useState<boolean | null>(null);
+
+  async function checkReferralCode() {
+    const code = formData.referralCodeInput.trim();
+    if (!code) {
+      setReferralCodeValid(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/public/eegs/${eegId}/onboarding/check-referral-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      if (res.ok) setReferralCodeValid(((await res.json()) as { valid?: boolean }).valid === true);
+    } catch {
+      setReferralCodeValid(null);
+    }
+  }
 
   function updateField(field: keyof FormData, value: string | boolean) {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    if (field === "memberType" && typeof value === "string") {
+      const aligned = alignMeterPointDirections(value, formData.meterPoints);
+      setDirectionHint(countChangedFilledRows(formData.meterPoints, aligned) > 0);
+    }
+    setFormData((prev) =>
+      field === "memberType" && typeof value === "string"
+        ? { ...prev, memberType: value, meterPoints: alignMeterPointDirections(value, prev.meterPoints) }
+        : { ...prev, [field]: value }
+    );
     if (typeof value === "string" && fieldErrors[field as string]) {
       setFieldErrors((prev) => {
         const copy = { ...prev };
@@ -241,12 +439,13 @@ export default function OnboardingForm({
       ...prev,
       meterPoints: [
         ...prev.meterPoints,
-        { zaehlpunkt: "", direction: defaultDirection, generationType: "", participationFactor: 100, strasse: "", plz: "", ort: "" },
+        emptyMeterPoint(defaultDirection),
       ],
     }));
   }
 
   function removeMeterPoint(index: number) {
+    setDirectionHint(false);
     setFormData((prev) => ({
       ...prev,
       meterPoints: prev.meterPoints.filter((_, i) => i !== index),
@@ -479,10 +678,15 @@ export default function OnboardingForm({
           beitritts_datum: formData.beitrittsDatum || undefined,
           meter_points: meterPointsToSend,
           contract_accepted: true,
-          referral_source: formData.referralSource,
+          referral_source:
+            referralEnabled && formData.referralCodeInput.trim()
+              ? "Empfehlung von einem Mitglied"
+              : formData.referralSource,
           referral_source_note:
-            formData.referralSource === "Sonstiges" ? formData.referralSourceNote.trim() : "",
-          referral_code: referralCode || "",
+            formData.referralSource === "Sonstiges" && !(referralEnabled && formData.referralCodeInput.trim())
+              ? formData.referralSourceNote.trim()
+              : "",
+          referral_code: referralEnabled ? formData.referralCodeInput.trim() : "",
         }),
       });
 
@@ -495,6 +699,12 @@ export default function OnboardingForm({
         return;
       }
 
+      // Application submitted — the draft has served its purpose.
+      try {
+        window.localStorage.removeItem(draftKey(eegId));
+      } catch {
+        /* nothing to do */
+      }
       setSubmittedEmail(formData.email);
       setStep(5);
     } catch {
@@ -635,7 +845,7 @@ Datum der elektronischen Unterzeichnung: ${today}`;
               "Wir prüfen Ihren Antrag und melden uns bei Ihnen",
               "Nach Genehmigung legen wir Ihr Mitgliedskonto an und stellen die EDA-Anmeldung beim Netzbetreiber",
               "Sie erhalten eine E-Mail mit dem Link zum Portal Ihres Netzbetreibers",
-              "Dort aktivieren Sie den 15-Minuten-Takt und erteilen die Datenfreigabe für die Energiegemeinschaft",
+              "Dort erteilen Sie die Datenfreigabe für die Energiegemeinschaft",
               "Sobald der Netzbetreiber verarbeitet hat, beginnt die Energieverrechnung automatisch",
             ].map((step, i) => (
               <li key={i} className="flex gap-3">
@@ -654,6 +864,22 @@ Datum der elektronischen Unterzeichnung: ${today}`;
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
       <StepIndicator currentStep={step} totalSteps={4} />
+
+      {draftRestored && (
+        <div className="mb-6 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800 flex items-start justify-between gap-3">
+          <span>
+            Ihre zuletzt eingegebenen Daten wurden wiederhergestellt. Bitte prüfen Sie sie,
+            bevor Sie fortfahren.
+          </span>
+          <button
+            type="button"
+            onClick={discardDraft}
+            className="shrink-0 underline hover:no-underline"
+          >
+            Verwerfen
+          </button>
+        </div>
+      )}
 
       {/* Step 1: Persönliche Daten / Firmendaten */}
       {step === 1 && (
@@ -786,7 +1012,7 @@ Datum der elektronischen Unterzeichnung: ${today}`;
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
-            {referralCode ? (
+            {referralEnabled && referralCode ? (
               <div className="flex items-start gap-2 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800">
                 <svg className="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a1 1 0 01-1-1V9a1 1 0 011-1h1a1 1 0 001-1V6a1 1 0 011-1h3a1 1 0 001-1V4z" />
@@ -813,7 +1039,38 @@ Datum der elektronischen Unterzeichnung: ${today}`;
                 </select>
               </div>
             )}
-            {!referralCode && formData.referralSource === "Sonstiges" && (
+            {referralEnabled && (
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Empfehlungscode eines Mitglieds (optional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.referralCodeInput}
+                  onChange={(e) => {
+                    updateField("referralCodeInput", e.target.value.toUpperCase());
+                    setReferralCodeValid(null);
+                  }}
+                  onBlur={checkReferralCode}
+                  placeholder="z. B. K7MQ-4XPD"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {referralCodeValid === false ? (
+                  <p className="text-xs text-red-600 mt-1">
+                    Dieser Code ist ungültig — bitte prüfen Sie die Eingabe oder lassen Sie das Feld leer.
+                  </p>
+                ) : referralCodeValid === true ? (
+                  <p className="text-xs text-green-700 mt-1">Code gültig.</p>
+                ) : (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Hat Sie ein Mitglied geworben? Dann tragen Sie hier dessen Code ein.
+                  </p>
+                )}
+              </div>
+            )}
+            {!(referralEnabled && referralCode) && formData.referralSource === "Sonstiges" && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">
                   Wie genau? (optional)
@@ -1034,6 +1291,11 @@ Datum der elektronischen Unterzeichnung: ${today}`;
           {fieldErrors["meterPoints_type"] && (
             <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
               {fieldErrors["meterPoints_type"]}
+            </div>
+          )}
+          {directionHint && (
+            <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900">
+              Sie haben den Mitgliedstyp geändert. Die Energierichtung Ihrer eingetragenen Zählpunkte wurde daran angepasst. Bitte prüfen Sie die Zählpunkte und entfernen Sie jene, die nicht mehr passen – etwa einen Einspeisezählpunkt, wenn Sie nur noch Strom beziehen.
             </div>
           )}
           <div className="mb-5 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">

@@ -6,7 +6,7 @@ export interface NetzbetreiberInfo {
 }
 
 const registry: Record<string, NetzbetreiberInfo> = {
-  "AT001000": { name: "Wiener Netze", portalName: "Smart Meter Webportal", portalUrl: "https://smartmeter-web.wienernetze.at", hinweis: "Zugangscode wird per Post zugestellt (~7 Tage)" },
+  "AT001000": { name: "Wiener Netze", portalName: "Smart Meter Webportal", portalUrl: "https://smartmeter-web.wienernetze.at", hinweis: "Registrierung und Anmeldung direkt online möglich" },
   "AT002000": { name: "Netz N\u00D6", portalName: "Smart Meter Web-Portal", portalUrl: "https://smartmeter.netz-noe.at", hinweis: "Login mit Kundennummer + Vertragskonto" },
   "AT003000": { name: "Netz O\u00D6", portalName: "eService Portal", portalUrl: "https://eservice.netzooe.at/app/login", hinweis: "Login mit Kundennummer" },
   "AT003100": { name: "Linz Netz", portalName: "Serviceportal", portalUrl: "https://www.linznetz.at/portal/de/home/online_services/serviceportal/mein_serviceportal", hinweis: 'Freigaben unter \u201EFreigabeverwaltung\u201C' },

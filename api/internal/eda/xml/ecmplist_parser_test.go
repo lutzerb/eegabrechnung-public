@@ -175,3 +175,77 @@ func TestParseECMPList_InvalidXML(t *testing.T) {
 		t.Error("expected error for invalid XML, got nil")
 	}
 }
+
+// realECMPListAbschlussWienerNetze ist der Kopf einer echten ABSCHLUSS_ECON der Wiener
+// Netze (AT001000) vom 2026-08-10, gekuerzt auf einen Zaehlpunkt und mit anonymisierter
+// Zaehlpunktnummer. Entscheidend ist das Datumsformat: die Wiener Netze haengen an
+// xs:date-Felder einen Zeitzonen-Offset ("2026-08-10+02:00"), waehrend AT002000 dasselbe
+// Feld ohne Offset sendet.
+const realECMPListAbschlussTZ = `<?xml version="1.0" encoding="UTF-8"?>
+<ns:ECMPList xmlns:ns="http://www.ebutilities.at/schemata/customerprocesses/ecmplist/01p10"
+             xmlns:ct="http://www.ebutilities.at/schemata/customerprocesses/common/types/01p20">
+  <ns:MarketParticipantDirectory DocumentMode="PROD" Duplicate="false" SchemaVersion="01.10">
+    <ct:RoutingHeader>
+      <ct:Sender AddressType="ECNumber"><ct:MessageAddress>AT001000</ct:MessageAddress></ct:Sender>
+      <ct:Receiver AddressType="ECNumber"><ct:MessageAddress>RC107602</ct:MessageAddress></ct:Receiver>
+      <ct:DocumentCreationDateTime>2026-08-10T16:18:20.800+02:00</ct:DocumentCreationDateTime>
+    </ct:RoutingHeader>
+    <ct:Sector>01</ct:Sector>
+    <ns:MessageCode>ABSCHLUSS_ECON</ns:MessageCode>
+  </ns:MarketParticipantDirectory>
+  <ns:ProcessDirectory>
+    <ns:MessageId>AT001000202608071644222662717514194</ns:MessageId>
+    <ns:ConversationId>764d28b2a7724a07bbed43531d25d396</ns:ConversationId>
+    <ns:ProcessDate>2026-08-10+02:00</ns:ProcessDate>
+    <ns:ECID>AT00100000000RC107602000000001078</ns:ECID>
+    <ns:ECType>RC_R</ns:ECType>
+    <ns:ECDisModel>D</ns:ECDisModel>
+    <ns:MPListData>
+      <ns:MeteringPoint>AT0010000000000000001000000000001</ns:MeteringPoint>
+      <ns:ConsentId>AT00100020260810161815885a2330c21bc</ns:ConsentId>
+      <ns:MPTimeData>
+        <ns:DateFrom>2026-08-10+02:00</ns:DateFrom>
+        <ns:DateTo>9999-12-31+01:00</ns:DateTo>
+        <ns:EnergyDirection>GENERATION</ns:EnergyDirection>
+        <ns:ECPartFact>100</ns:ECPartFact>
+        <ns:PlantCategory>PHOTOVOLTAIK</ns:PlantCategory>
+        <ns:DateActivate>2026-08-10+02:00</ns:DateActivate>
+        <ns:ECShare>0.0000</ns:ECShare>
+      </ns:MPTimeData>
+    </ns:MPListData>
+  </ns:ProcessDirectory>
+</ns:ECMPList>`
+
+// TestParseECMPList_DatumMitZeitzone sichert den Fix aus Patch 0028 ab: xs:date-Felder
+// mit Offset muessen geparst werden, und zwar auf den Kalendertag des Absenders — nicht
+// auf den UTC-Tag, der einen Tag frueher liegt.
+func TestParseECMPList_DatumMitZeitzone(t *testing.T) {
+	res, err := edaxml.ParseECMPList(realECMPListAbschlussTZ)
+	if err != nil {
+		t.Fatalf("ParseECMPList: %v", err)
+	}
+	if res.MessageCode != "ABSCHLUSS_ECON" {
+		t.Errorf("MessageCode = %q, want ABSCHLUSS_ECON", res.MessageCode)
+	}
+	if len(res.Entries) != 1 {
+		t.Fatalf("Entries = %d, want 1", len(res.Entries))
+	}
+	e := res.Entries[0]
+
+	want := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	if !e.DateFrom.Equal(want) {
+		t.Errorf("DateFrom = %v, want %v", e.DateFrom, want)
+	}
+	if !e.DateActivate.Equal(want) {
+		t.Errorf("DateActivate = %v, want %v", e.DateActivate, want)
+	}
+	if !res.ProcessDate.Equal(want) {
+		t.Errorf("ProcessDate = %v, want %v", res.ProcessDate, want)
+	}
+	if !e.DateTo.IsZero() {
+		t.Errorf("DateTo = %v, want zero (9999-12-31 ist das Offen-Ende-Sentinel)", e.DateTo)
+	}
+	if e.ConsentID == "" {
+		t.Error("ConsentID leer")
+	}
+}

@@ -124,6 +124,10 @@ type EEG struct {
 	// Controls how fixed fees (meter/participation fee, Zählpunktsgebühr) are charged:
 	// per_month (default: fee × started calendar months of the billing period) | per_invoice (once per billing run)
 	FeeBillingMode string `json:"fee_billing_mode"`
+	// MinInvoiceAmountEur: Mindestbetrag je Rechnung for the "bisher offener Betrag"
+	// card in the member portal; 0 = off. Not part of the EEG repository scan —
+	// GetEEG/UpdateEEG fill it via EEGRepository.GetMinInvoiceAmountEur.
+	MinInvoiceAmountEur float64 `json:"min_invoice_amount_eur"`
 	// Company logo path (stored as absolute filesystem path)
 	LogoPath string `json:"logo_path"`
 	// Credit note settings (for VAT-liable producers)
@@ -192,6 +196,8 @@ type EEG struct {
 	// admin grants a member for successfully referring a new member (Mitglieder
 	// werben Mitglieder). Editable per grant, this is only the pre-filled default.
 	ReferralBonusEur float64 `json:"referral_bonus_eur"`
+	// ReferralEnabled (Migration 124) switches the whole "Mitglieder werben Mitglieder" concept on/off per EEG.
+	ReferralEnabled bool `json:"referral_enabled"`
 	// IsDemo marks this EEG as a demo — emails and EDA messages are suppressed
 	IsDemo bool `json:"is_demo"`
 	// Auto-billing: create draft billing run automatically on a fixed day each month/quarter
@@ -202,6 +208,9 @@ type EEG struct {
 	// Gap alert: notify when meter points have no readings for N days
 	GapAlertEnabled       bool `json:"gap_alert_enabled"`
 	GapAlertThresholdDays int  `json:"gap_alert_threshold_days"` // default 5
+	// OnboardingReminderEnabled gates both 72h onboarding reminders (eda_sent requests
+	// and abandoned email verifications). Default true.
+	OnboardingReminderEnabled bool `json:"onboarding_reminder_enabled"`
 	// EnergyImbalanceThresholdPromille is the tolerance (‰ of the larger total) for the
 	// community-wide generation-vs-consumption balance warning on billing runs. Default 1 (=0.1%).
 	EnergyImbalanceThresholdPromille float64 `json:"energy_imbalance_threshold_promille"`
@@ -744,7 +753,12 @@ type OnboardingRequest struct {
 	// submitted with the application (never trusted/shown back to the applicant —
 	// see handler.SubmitOnboarding). Nil when no valid code was given.
 	ReferredByMemberID *uuid.UUID `json:"referred_by_member_id,omitempty"`
-	ConvertedMemberID  *uuid.UUID `json:"converted_member_id,omitempty"`
+	// ReferredByName/Code are display-only (filled by the admin handlers, not stored):
+	// the referring member's name and their code, so the admin sees who recruited the applicant.
+	ReferralCodeEntered string `json:"referral_code_entered,omitempty"` // code the applicant typed (normalized), even if not counted
+	ReferredByName    string     `json:"referred_by_name,omitempty"`
+	ReferredByCode    string     `json:"referred_by_code,omitempty"`
+	ConvertedMemberID *uuid.UUID `json:"converted_member_id,omitempty"`
 	ReminderSentAt     *time.Time `json:"reminder_sent_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
@@ -901,6 +915,35 @@ func MarktpartnerPrefix(typ string) (string, bool) {
 		return "SC", true
 	}
 	return "", false
+}
+
+// ShareTypeFor returns the ECType/ShareType (GC, RC_R, RC_L, CC) the community
+// is registered with at the Netzbetreiber. override is eegs.eda_share_type: only an
+// EEG may set it (RC_R or RC_L, see ValidShareTypeOverride); otherwise the type
+// decides: EEG → RC_R (regional), GEA → GC, BEG → CC. P2P/EVA keep the previous
+// default GC until their EDA details are implemented.
+func ShareTypeFor(gemeinschaftTyp, override string) string {
+	if gemeinschaftTyp == GemeinschaftEEG && (override == "RC_R" || override == "RC_L") {
+		return override
+	}
+	switch gemeinschaftTyp {
+	case GemeinschaftEEG:
+		return "RC_R"
+	case GemeinschaftBEG:
+		return "CC"
+	default:
+		return "GC"
+	}
+}
+
+// ValidShareTypeOverride reports whether override may be stored in
+// eegs.eda_share_type for a community of this type: empty (automatic) always,
+// RC_R/RC_L only for an EEG.
+func ValidShareTypeOverride(gemeinschaftTyp, override string) bool {
+	if override == "" {
+		return true
+	}
+	return gemeinschaftTyp == GemeinschaftEEG && (override == "RC_R" || override == "RC_L")
 }
 
 // ValidGemeinschaftTyp reports whether typ is a known Gemeinschaftstyp.

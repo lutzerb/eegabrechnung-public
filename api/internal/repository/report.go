@@ -90,19 +90,23 @@ func (r *ReportRepository) MemberStats(ctx context.Context, eegID uuid.UUID, fro
 // (no billing calculation – use MemberStats for invoice-based amounts).
 // Pass a non-nil memberID to restrict results to a single member.
 // Pass a non-nil zaehlpunkt to restrict results to a single meter point.
-func (r *ReportRepository) RawMemberEnergy(ctx context.Context, eegID uuid.UUID, from, to time.Time, memberID *uuid.UUID, zaehlpunkt *string) ([]domain.MemberStat, error) {
+func (r *ReportRepository) RawMemberEnergy(ctx context.Context, eegID uuid.UUID, from, to time.Time, memberID *uuid.UUID, zaehlpunkt *string, includeL3 bool) ([]domain.MemberStat, error) {
 	// Field convention (kWh, matches XLSX import):
 	//   CONSUMPTION er.wh_self      = EEG share consumed ("Bezug EEG" / "Ausgetauscht") = G.03
 	//   CONSUMPTION er.wh_community = allocated EEG energy (G.02, informational)
 	//   GENERATION  er.wh_community = EEG share fed in ("Einspeisung EEG")
 	//   GENERATION  er.wh_self      = Resteinspeisung ins öffentliche Netz
-	q := `
+	qf := "AND er.quality <> 'L3'"
+	if includeL3 {
+		qf = ""
+	}
+	q := fmt.Sprintf(`
 		SELECT
 			m.id AS member_id,
-			COALESCE(SUM(CASE WHEN mp.energierichtung = 'CONSUMPTION' AND er.quality <> 'L3' THEN er.wh_self      ELSE 0 END), 0) AS consumption_kwh,
-			COALESCE(SUM(CASE WHEN mp.energierichtung = 'GENERATION'  AND er.quality <> 'L3' THEN er.wh_community ELSE 0 END), 0) AS generation_kwh,
-			COALESCE(SUM(CASE WHEN mp.energierichtung = 'CONSUMPTION' AND er.quality <> 'L3' THEN er.wh_total     ELSE 0 END), 0) AS consumption_total_kwh,
-			COALESCE(SUM(CASE WHEN mp.energierichtung = 'GENERATION'  AND er.quality <> 'L3' THEN er.wh_total     ELSE 0 END), 0) AS generation_total_kwh,
+			COALESCE(SUM(CASE WHEN mp.energierichtung = 'CONSUMPTION' %[1]s THEN er.wh_self      ELSE 0 END), 0) AS consumption_kwh,
+			COALESCE(SUM(CASE WHEN mp.energierichtung = 'GENERATION'  %[1]s THEN er.wh_community ELSE 0 END), 0) AS generation_kwh,
+			COALESCE(SUM(CASE WHEN mp.energierichtung = 'CONSUMPTION' %[1]s THEN er.wh_total     ELSE 0 END), 0) AS consumption_total_kwh,
+			COALESCE(SUM(CASE WHEN mp.energierichtung = 'GENERATION'  %[1]s THEN er.wh_total     ELSE 0 END), 0) AS generation_total_kwh,
 			0::float8 AS total_amount,
 			0::int    AS invoice_count,
 			COALESCE(SUM(CASE WHEN er.quality = 'L3' THEN 1 ELSE 0 END), 0)::int AS l3_reading_count
@@ -115,7 +119,7 @@ func (r *ReportRepository) RawMemberEnergy(ctx context.Context, eegID uuid.UUID,
 		  AND ($4::uuid IS NULL OR m.id = $4)
 		  AND ($5::text IS NULL OR mp.zaehlpunkt = $5)
 		GROUP BY m.id
-		ORDER BY consumption_kwh DESC`
+		ORDER BY consumption_kwh DESC`, qf)
 
 	rows, err := r.db.Query(ctx, q, eegID, from, to, memberID, zaehlpunkt)
 	if err != nil {
@@ -138,7 +142,7 @@ func (r *ReportRepository) RawMemberEnergy(ctx context.Context, eegID uuid.UUID,
 // granularity must be one of: "day", "month", "year", "15min".
 // Pass a non-nil memberID to restrict results to a single member.
 // Pass a non-nil zaehlpunkt to restrict results to a single meter point.
-func (r *ReportRepository) EnergySummary(ctx context.Context, eegID uuid.UUID, from, to time.Time, granularity string, memberID *uuid.UUID, zaehlpunkt *string) ([]domain.EnergySummaryRow, error) {
+func (r *ReportRepository) EnergySummary(ctx context.Context, eegID uuid.UUID, from, to time.Time, granularity string, memberID *uuid.UUID, zaehlpunkt *string, includeL3 bool) ([]domain.EnergySummaryRow, error) {
 	var periodExpr string
 	if granularity == "15min" {
 		periodExpr = `date_trunc('hour', er.ts AT TIME ZONE 'Europe/Vienna') + (FLOOR(EXTRACT(MINUTE FROM (er.ts AT TIME ZONE 'Europe/Vienna')) / 15) * INTERVAL '15 minutes')`
@@ -147,6 +151,10 @@ func (r *ReportRepository) EnergySummary(ctx context.Context, eegID uuid.UUID, f
 		periodExpr = fmt.Sprintf("date_trunc('%s', er.ts AT TIME ZONE 'Europe/Vienna')", granularity)
 	}
 
+	qf := "AND er.quality <> 'L3'"
+	if includeL3 {
+		qf = ""
+	}
 	q := fmt.Sprintf(`
 		SELECT
 			%s AS period,
@@ -160,11 +168,11 @@ func (r *ReportRepository) EnergySummary(ctx context.Context, eegID uuid.UUID, f
 		WHERE m.eeg_id = $1
 		  AND er.ts >= $2
 		  AND er.ts < $3
-		  AND er.quality <> 'L3'
+		  %s
 		  AND ($4::uuid IS NULL OR m.id = $4)
 		  AND ($5::text IS NULL OR mp.zaehlpunkt = $5)
 		GROUP BY 1
-		ORDER BY period ASC`, periodExpr)
+		ORDER BY period ASC`, periodExpr, qf)
 
 	rows, err := r.db.Query(ctx, q, eegID, from, to, memberID, zaehlpunkt)
 	if err != nil {

@@ -36,6 +36,9 @@ interface OnboardingRequest {
   admin_notes: string;
   referral_source: string;
   referral_source_note: string;
+  referral_code_entered?: string;
+  referred_by_name?: string;
+  referred_by_code?: string;
   converted_member_id?: string;
   created_at: string;
   updated_at: string;
@@ -202,6 +205,30 @@ export default async function OnboardingDetailPage({ params }: Props) {
           {req.uid_nummer && <Row label="UID-Nummer" value={<span className="font-mono">{req.uid_nummer}</span>} />}
           <Row label="Gewünschter Beitritt" value={formatDateOnly(req.beitritts_datum)} />
           <Row label="Aufmerksam geworden durch" value={req.referral_source} />
+          {req.referred_by_name && (
+            <Row
+              label="Empfohlen von Mitglied"
+              value={
+                <span>
+                  <strong>{req.referred_by_name}</strong>
+                  {req.referred_by_code && (
+                    <span className="ml-2 font-mono text-slate-500">
+                      Code {req.referred_by_code.length === 8 ? `${req.referred_by_code.slice(0, 4)}-${req.referred_by_code.slice(4)}` : req.referred_by_code}
+                    </span>
+                  )}
+                </span>
+              }
+            />
+          )}
+          {req.referral_code_entered && !req.referred_by_name && (
+            <Row
+              label="Eingegebener Empfehlungscode"
+              value={<span className="font-mono">{req.referral_code_entered} <span className="font-sans text-amber-700">(nicht gewertet)</span></span>}
+            />
+          )}
+          {!req.referral_code_entered && !req.referred_by_name && (
+            <Row label="Empfehlungscode" value={<span className="text-slate-400">Kein Code angegeben</span>} />
+          )}
           {req.referral_source === "Sonstiges" && (
             <Row label="Details" value={req.referral_source_note} />
           )}

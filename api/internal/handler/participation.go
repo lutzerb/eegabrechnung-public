@@ -129,7 +129,8 @@ func (h *ParticipationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
 		return
 	}
-	if _, err := h.eegRepo.GetByID(r.Context(), eegID, claims.OrganizationID); err != nil {
+	eeg, err := h.eegRepo.GetByID(r.Context(), eegID, claims.OrganizationID)
+	if err != nil {
 		jsonError(w, "EEG not found", http.StatusNotFound)
 		return
 	}
@@ -163,7 +164,7 @@ func (h *ParticipationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Notes:               req.Notes,
 	}
 	if req.ShareType == "" {
-		p.ShareType = "GC"
+		p.ShareType = h.eegRepo.ResolveShareType(r.Context(), eeg)
 	}
 	if req.ValidUntil != "" {
 		t, err := time.Parse("2006-01-02", req.ValidUntil)
@@ -210,7 +211,8 @@ func (h *ParticipationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
 		return
 	}
-	if _, err := h.eegRepo.GetByID(r.Context(), eegID, claims.OrganizationID); err != nil {
+	eeg, err := h.eegRepo.GetByID(r.Context(), eegID, claims.OrganizationID)
+	if err != nil {
 		jsonError(w, "EEG not found", http.StatusNotFound)
 		return
 	}
@@ -244,7 +246,7 @@ func (h *ParticipationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Notes:               req.Notes,
 	}
 	if req.ShareType == "" {
-		p.ShareType = "GC"
+		p.ShareType = h.eegRepo.ResolveShareType(r.Context(), eeg)
 	}
 	if req.ValidUntil != "" {
 		t, err := time.Parse("2006-01-02", req.ValidUntil)

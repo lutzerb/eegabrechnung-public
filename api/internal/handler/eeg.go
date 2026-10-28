@@ -218,6 +218,8 @@ type eegRequest struct {
 	// Gap alert
 	GapAlertEnabled       bool `json:"gap_alert_enabled"`
 	GapAlertThresholdDays int  `json:"gap_alert_threshold_days"`
+	// Onboarding reminders (72h follow-ups); nil = keep the stored value
+	OnboardingReminderEnabled *bool `json:"onboarding_reminder_enabled"`
 	// Energy imbalance warning tolerance (‰)
 	EnergyImbalanceThresholdPromille float64 `json:"energy_imbalance_threshold_promille"`
 	// Member portal
@@ -272,6 +274,8 @@ type eegRequest struct {
 	ReportChartColorMemberBezug       string `json:"report_chart_color_member_bezug"`
 	// Zusatzzähler feature toggle — see domain.EEG for field meaning
 	ExtraMetersEnabled bool `json:"extra_meters_enabled"`
+	// Mindestbetrag je Rechnung (portal open-balance card); nil = keep the stored value
+	MinInvoiceAmountEur *float64 `json:"min_invoice_amount_eur"`
 }
 
 // memberWithMeterPoints is the response shape for ListMembers and GetMember.
@@ -280,6 +284,7 @@ type memberWithMeterPoints struct {
 	EegID          uuid.UUID         `json:"eeg_id"`
 	MitgliedsNr    string            `json:"mitglieds_nr"`
 	Kundenkonto    string            `json:"kundenkonto"`
+	ReferralCode   string            `json:"referral_code,omitempty"`
 	Name           string            `json:"name"`
 	Name1          string            `json:"name1"`
 	Name2          string            `json:"name2"`
@@ -368,6 +373,7 @@ func toMemberWithMPs(m domain.Member, mps []domain.MeterPoint, factors map[uuid.
 		EegID:          m.EegID,
 		MitgliedsNr:    m.MitgliedsNr,
 		Kundenkonto:    m.Kundenkonto,
+		ReferralCode:   m.ReferralCode,
 		Name:           name,
 		Name1:          m.Name1,
 		Name2:          m.Name2,
@@ -850,6 +856,12 @@ func (h *EEGHandler) UpdateEEG(w http.ResponseWriter, r *http.Request) {
 		existing.GapAlertThresholdDays = req.GapAlertThresholdDays
 	}
 
+	// Onboarding reminders — only when sent, so callers that don't know the field
+	// can't switch the reminders off by omission.
+	if req.OnboardingReminderEnabled != nil {
+		existing.OnboardingReminderEnabled = *req.OnboardingReminderEnabled
+	}
+
 	// Energy imbalance warning tolerance
 	if req.EnergyImbalanceThresholdPromille <= 0 {
 		existing.EnergyImbalanceThresholdPromille = 1
@@ -970,6 +982,12 @@ func (h *EEGHandler) UpdateEEG(w http.ResponseWriter, r *http.Request) {
 		existing.ReportChartColorMemberBezug = req.ReportChartColorMemberBezug
 	}
 
+	// Validate before the update so an invalid value doesn't save half the form.
+	if req.MinInvoiceAmountEur != nil && *req.MinInvoiceAmountEur < 0 {
+		jsonError(w, "min_invoice_amount_eur must not be negative", http.StatusBadRequest)
+		return
+	}
+
 	if err := h.eegRepo.Update(r.Context(), existing); err != nil {
 		if msg, ok := eegUniqueViolationMessage(err); ok {
 			jsonError(w, msg, http.StatusConflict)
@@ -979,6 +997,14 @@ func (h *EEGHandler) UpdateEEG(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "failed to update EEG", http.StatusInternalServerError)
 		return
 	}
+	// Separate column outside the repository scan, written on its own.
+	if req.MinInvoiceAmountEur != nil {
+		if err := h.eegRepo.SetMinInvoiceAmountEur(r.Context(), existing.ID, *req.MinInvoiceAmountEur); err != nil {
+			jsonError(w, "failed to update EEG", http.StatusInternalServerError)
+			return
+		}
+	}
+	existing.MinInvoiceAmountEur, _ = h.eegRepo.GetMinInvoiceAmountEur(r.Context(), existing.ID)
 	jsonOK(w, presentEEG(*existing))
 }
 
@@ -1012,6 +1038,7 @@ func (h *EEGHandler) GetEEG(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "EEG not found", http.StatusNotFound)
 		return
 	}
+	eeg.MinInvoiceAmountEur, _ = h.eegRepo.GetMinInvoiceAmountEur(r.Context(), eeg.ID)
 	jsonOK(w, presentEEG(*eeg))
 }
 

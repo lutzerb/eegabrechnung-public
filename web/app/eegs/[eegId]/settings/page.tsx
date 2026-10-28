@@ -6,8 +6,12 @@ import { getEEG, updateEEG, UpdateEEGRequest } from "@/lib/api";
 import { eegDisplayName } from "@/lib/eeg-display-name";
 import { ValidatedInput } from "@/components/validated-input";
 import { BackupRestoreSection } from "@/components/backup-restore-section";
+import { getMailSettings, updateMailSettings, getEdaShareType, updateEdaShareType } from "@/lib/api";
+import { getNowcastStammdaten, updateNowcastStandort } from "@/lib/api";
+import { parseDecimalInput } from "@/lib/decimal-input";
 import { DeleteEEGSection } from "@/components/delete-eeg-section";
 import LogoUpload from "./LogoUpload";
+import { getLoadPeakSettings, updateLoadPeakSettings } from "@/lib/api";
 import InvoiceDesignPreview from "./InvoiceDesignPreview";
 import InvoiceEmailTextFields from "./InvoiceEmailTextFields";
 import Link from "next/link";
@@ -30,6 +34,7 @@ const TABS = [
   { key: "luecken", label: "Lücken-Alarm" },
   { key: "portal", label: "Mitgliederportal" },
   { key: "auswertungen", label: "Auswertungen" },
+  { key: "nowcast", label: "Now-Cast" },
   { key: "system", label: "System" },
 ] as const;
 
@@ -45,6 +50,19 @@ function ColorField({ name, defaultValue, label }: { name: string; defaultValue:
         className="h-9 w-14 rounded border border-slate-300 cursor-pointer bg-white"
       />
       <span className="text-sm text-slate-700">{label}</span>
+    </div>
+  );
+}
+
+function fmtZahl(v: number, stellen: number): string {
+  return v.toLocaleString("de-AT", { minimumFractionDigits: 0, maximumFractionDigits: stellen });
+}
+
+function Kennzahl({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className="text-lg font-semibold text-slate-900 mt-0.5">{value}</dd>
     </div>
   );
 }
@@ -71,10 +89,14 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
   const { tab, success: successParam, error: errorParam } = await searchParams;
   const activeTab: TabKey = (tab as TabKey) || "allgemein";
 
+  let loadPeakPortalEnabled = false;
   let eeg = null;
   let loadError: string | null = null;
 
   try {
+    loadPeakPortalEnabled = (
+      await getLoadPeakSettings(session.accessToken!, eegId).catch(() => ({ enabled: false }))
+    ).enabled;
     eeg = await getEEG(session.accessToken!, eegId);
   } catch (err: unknown) {
     const apiError = err as { message?: string };
@@ -91,6 +113,19 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
       </div>
     );
   }
+
+  const mailSettings = await getMailSettings(session.accessToken!, eegId).catch(() => ({
+    signature: "",
+    default_signature: "Ihr EEG-Team",
+  }));
+
+  const edaShareType = await getEdaShareType(session.accessToken!, eegId).catch(() => ({
+    share_type: "",
+    effective: "",
+    selectable: [] as string[],
+  }));
+
+  const nowcast = await getNowcastStammdaten(session.accessToken!, eegId).catch(() => null);
 
   async function saveSettings(formData: FormData) {
     "use server";
@@ -114,7 +149,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
       zaehlpunkts_gebuehr_eur: parseFloat(formData.get("zaehlpunkts_gebuehr_eur") as string) || 0,
       servicegebuehr_bezug_ct_kwh: parseFloat(formData.get("servicegebuehr_bezug_ct_kwh") as string) || 0,
       servicegebuehr_einspeisung_ct_kwh: parseFloat(formData.get("servicegebuehr_einspeisung_ct_kwh") as string) || 0,
-      referral_bonus_eur: parseFloat(formData.get("referral_bonus_eur") as string) || 0,
+      min_invoice_amount_eur: parseFloat(formData.get("min_invoice_amount_eur") as string) || 0,
       billing_period: formData.get("billing_period") as string || "monthly",
       invoice_number_prefix: (formData.get("invoice_number_prefix") as string) || "INV",
       invoice_number_digits: parseInt(formData.get("invoice_number_digits") as string) || 5,
@@ -173,6 +208,8 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
       // Gap alert
       gap_alert_enabled: formData.get("gap_alert_enabled") === "on",
       gap_alert_threshold_days: parseInt(formData.get("gap_alert_threshold_days") as string) || 5,
+      // Onboarding reminders
+      onboarding_reminder_enabled: formData.get("onboarding_reminder_enabled") === "on",
       // Energy imbalance warning
       energy_imbalance_threshold_promille: parseFloat(formData.get("energy_imbalance_threshold_promille") as string) || 1,
       // Member portal
@@ -230,9 +267,22 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
 
     let saveError: string | null = null;
     try {
+      if (tab === "nowcast" && formData.has("wetter_lat")) {
+        const lat = parseDecimalInput(formData.get("wetter_lat"), "Breite");
+        const lon = parseDecimalInput(formData.get("wetter_lon"), "Länge");
+        if ((lat === null) !== (lon === null)) {
+          throw new Error("Wetterstandort: Breite und Länge beide ausfüllen oder beide leer lassen.");
+        }
+        await updateNowcastStandort(session.accessToken!, eegId, lat, lon);
+      }
+      await updateLoadPeakSettings(session.accessToken!, eegId, formData.get("load_peak_portal_enabled") === "on");
       await updateEEG(session.accessToken!, eegId, data);
       revalidatePath(`/eegs/${eegId}/settings`);
       revalidatePath(`/eegs/${eegId}`);
+      await updateMailSettings(session.accessToken!, eegId, (formData.get("mail_signature") as string) || "");
+      if (edaShareType.selectable.length > 0) {
+        await updateEdaShareType(session.accessToken!, eegId, (formData.get("eda_share_type") as string) || "");
+      }
     } catch (err: unknown) {
       saveError = (err as { message?: string }).message || "Speichern fehlgeschlagen.";
     }
@@ -340,7 +390,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
             <input type="hidden" name="zaehlpunkts_gebuehr_eur" value={String(eeg.zaehlpunkts_gebuehr_eur ?? 0)} />
             <input type="hidden" name="servicegebuehr_bezug_ct_kwh" value={String(eeg.servicegebuehr_bezug_ct_kwh ?? 0)} />
             <input type="hidden" name="servicegebuehr_einspeisung_ct_kwh" value={String(eeg.servicegebuehr_einspeisung_ct_kwh ?? 0)} />
-            <input type="hidden" name="referral_bonus_eur" value={String((eeg as any).referral_bonus_eur ?? 5)} />
+            <input type="hidden" name="min_invoice_amount_eur" value={String(eeg.min_invoice_amount_eur ?? 0)} />
             <input type="hidden" name="invoice_number_prefix" value={eeg.invoice_number_prefix || "INV"} />
             <input type="hidden" name="invoice_number_digits" value={String(eeg.invoice_number_digits || 5)} />
             <input type="hidden" name="invoice_number_start" value={String(eeg.invoice_number_start || 1)} />
@@ -398,12 +448,14 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
             <input type="hidden" name="eda_marktpartner_id" value={eeg.eda_marktpartner_id || ""} />
             <input type="hidden" name="eda_netzbetreiber_id" value={eeg.eda_netzbetreiber_id || ""} />
             <input type="hidden" name="eda_transition_date" value={eeg.eda_transition_date ? eeg.eda_transition_date.substring(0, 10) : ""} />
+            <input type="hidden" name="eda_share_type" value={edaShareType.share_type} />
           </>
         )}
         {activeTab !== "onboarding" && (
           <>
             <input type="hidden" name="onboarding_contract_text" value={eeg.onboarding_contract_text || ""} />
             <input type="hidden" name="referral_options" value={(eeg.referral_options || []).join("\n")} />
+            <input type="hidden" name="onboarding_reminder_enabled" value={eeg.onboarding_reminder_enabled !== false ? "on" : ""} />
           </>
         )}
         {activeTab !== "abrechnung" && (
@@ -420,7 +472,11 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
           </>
         )}
         {activeTab !== "portal" && (
+          <input type="hidden" name="mail_signature" value={mailSettings.signature} />
+        )}
+        {activeTab !== "portal" && (
           <>
+            <input type="hidden" name="load_peak_portal_enabled" value={loadPeakPortalEnabled ? "on" : ""} />
             <input type="hidden" name="portal_show_full_energy" value={(eeg as any).portal_show_full_energy !== false ? "on" : ""} />
             <input type="hidden" name="portal_show_community_stats" value={(eeg as any).portal_show_community_stats === true ? "on" : ""} />
           </>
@@ -708,18 +764,6 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                     Nicht jedes Mitglied muss zahlen: Ausnahmen (oder abweichende Sätze) lassen sich pro Mitglied im Individualtarif setzen.
                   </p>
                 </div>
-                <div className="pt-2 border-t border-slate-100">
-                  <label className={labelClass}>Werbeprämie (Mitglieder werben Mitglieder)</label>
-                  <div className="relative max-w-xs">
-                    <input type="number" name="referral_bonus_eur" step="0.01" min="0" defaultValue={(eeg as any).referral_bonus_eur ?? 5} className={`${inputClass} pr-12`} />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">EUR</span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Standardbetrag, der beim manuellen Vergeben einer Werbeprämie (Seite &bdquo;Werbeprämien&ldquo;)
-                    vorausgefüllt wird — kann pro Vergabe angepasst werden. Wird auf die nächste Rechnung des
-                    werbenden Mitglieds angewendet.
-                  </p>
-                </div>
                 <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
                   Standard: eine Rechnungszeile mit 0,00&nbsp;€ wird weggelassen statt angezeigt — je Gebührenart oben einzeln umschaltbar.
                 </p>
@@ -939,6 +983,24 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 p-6">
+              <h2 className="text-base font-semibold text-slate-900 mb-1">Mindestbetrag je Rechnung</h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Ein Mitglied wird erst abgerechnet, wenn sein Bruttosaldo seit der letzten Rechnung (Bezug minus Einspeisung, inklusive Gebühren) diesen Betrag erreicht. Das Mitgliederportal zeigt im Tab „Rechnungen“ den bisher offenen Betrag und den Fortschritt bis zur Schwelle. Bei 0 € ist die Anzeige aus. Die Auswahl der Mitglieder im Abrechnungslauf bleibt Ihre Entscheidung.
+              </p>
+              <div className="w-48">
+                <label className={labelClass}>Mindestbetrag (€)</label>
+                <input
+                  type="number"
+                  name="min_invoice_amount_eur"
+                  step="0.01"
+                  min="0"
+                  defaultValue={eeg.min_invoice_amount_eur ?? 0}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 p-6">
               <h2 className="text-base font-semibold text-slate-900 mb-1">Erzeugung/Verbrauch-Warnung</h2>
               <p className="text-xs text-slate-500 mb-4">
                 Bei einem vollständigen Abrechnungslauf (alle Mitglieder, Bezug &amp; Einspeisung) wird gewarnt, wenn die Summe aus Bezug und die Summe aus Einspeisung stärker als dieser Toleranzwert voneinander abweichen — ein Hinweis auf fehlende Messdaten oder eine fehlerhafte NB-Zuteilung. Die Warnung blockiert die Abrechnung nicht.
@@ -1150,6 +1212,19 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                   Wird vorab für die gesamte Gemeinschaft festgelegt und in Anmeldung sowie Teilnahmefaktor-Änderungen an den Netzbetreiber übermittelt.
                 </p>
               </div>
+              {edaShareType.selectable.length > 0 && (
+                <div>
+                  <label className={labelClass}>Gemeinschaftsart gegenüber dem Netzbetreiber (ECType)</label>
+                  <select name="eda_share_type" defaultValue={edaShareType.share_type} className={inputClass}>
+                    <option value="">Automatisch ({edaShareType.effective || "RC_R"})</option>
+                    <option value="RC_R">RC_R — regionale Energiegemeinschaft</option>
+                    <option value="RC_L">RC_L — lokale Energiegemeinschaft</option>
+                  </select>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Wird in der Teilnahmefaktor-Änderung als ECType gesendet. Standard ist RC_R; nur ändern, wenn der Netzbetreiber die Gemeinschaft als lokal führt.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1209,6 +1284,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
 
         {/* ── TAB: ONBOARDING ────────────────────────────────────── */}
         {activeTab === "onboarding" && (
+          <>
           <div className="bg-white rounded-xl border border-slate-200 p-6">
             <h2 className="text-base font-semibold text-slate-900 mb-1">Vertragstext (Beitrittserklärung)</h2>
             <p className="text-xs text-slate-500 mb-4">
@@ -1242,6 +1318,27 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
               />
             </div>
           </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-6 mt-6">
+            <h2 className="text-base font-semibold text-slate-900 mb-1">Beitritts-Erinnerungen</h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Erinnert Antragsteller nach 72 Stunden per E-Mail, ihren Beitritt abzuschließen (offene Anmeldung beim
+              Netzbetreiber bzw. abgebrochenes Antragsformular). Deaktivieren, wenn Mitglieder extern bestätigt werden
+              und keine Erinnerungen erhalten sollen.
+            </p>
+            <div className="flex items-center gap-3 p-4 bg-slate-50 rounded-lg border border-slate-200">
+              <input
+                type="checkbox"
+                name="onboarding_reminder_enabled"
+                id="onboarding_reminder_enabled"
+                defaultChecked={eeg.onboarding_reminder_enabled !== false}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <label htmlFor="onboarding_reminder_enabled" className="text-sm font-medium text-slate-700 cursor-pointer">
+                72h-Beitritts-Erinnerungen senden
+              </label>
+            </div>
+          </div>
+          </>
         )}
 
         {/* ── TAB: AUTO-ABRECHNUNG ──────────────────────────────── */}
@@ -1386,6 +1483,27 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
               <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-lg border border-slate-200">
                 <input
                   type="checkbox"
+                  name="load_peak_portal_enabled"
+                  id="load_peak_portal_enabled"
+                  defaultChecked={loadPeakPortalEnabled}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <div>
+                  <label htmlFor="load_peak_portal_enabled" className="text-sm font-medium text-slate-700 cursor-pointer">
+                    Tab „Lastspitze“ anzeigen
+                  </label>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Zeigt Mitgliedern mit Verbrauchs-Zählpunkt die höchste Viertelstunden-Leistung je Monat der
+                    letzten 12 Monate und jede Viertelstunde eines Monats. Ab 2027 bemisst sich daran der
+                    Leistungspreis im Netzentgelt (günstiger bis 10 kW, mindestens 2 kW). Ohne Preise, solange die
+                    Tarifverordnung fehlt.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-lg border border-slate-200">
+                <input
+                  type="checkbox"
                   name="portal_show_full_energy"
                   id="portal_show_full_energy"
                   defaultChecked={(eeg as any).portal_show_full_energy !== false}
@@ -1401,6 +1519,25 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                     die über die Energiegemeinschaft verrechneten Anteile angezeigt.
                   </p>
                 </div>
+              </div>
+
+              <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
+                <label htmlFor="mail_signature" className="text-sm font-medium text-slate-700">
+                  Grußformel der Portal-Mails
+                </label>
+                <input
+                  type="text"
+                  name="mail_signature"
+                  id="mail_signature"
+                  maxLength={200}
+                  defaultValue={mailSettings.signature}
+                  placeholder={mailSettings.default_signature}
+                  className={`${inputClass} mt-1`}
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  Letzte Zeile unter „Mit freundlichen Grüßen“ in den Mails des Mitgliederportals (Login-Link,
+                  IBAN-Änderung, Änderung der E-Mail-Adresse). Leer lassen für „{mailSettings.default_signature}“.
+                </p>
               </div>
 
               <div className="flex items-start gap-3 p-4 bg-slate-50 rounded-lg border border-slate-200">
@@ -1507,6 +1644,83 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                 </div>
               </div>
             </div>
+          </>
+        )}
+
+        {/* ── TAB: NOW-CAST ──────────────────────────────────────── */}
+        {activeTab === "nowcast" && (
+          <>
+            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 mb-1">Wetterstandort</h2>
+                <p className="text-sm text-slate-500">
+                  Ort, dessen Wetter- und Strahlungsdaten eine Kurzfristprognose (Now-Cast) für die Gemeinschaft
+                  verwendet — in der Regel die Ortsmitte der Gemeinde. In dieser Version werden die Angaben nur
+                  gespeichert und nicht weitergegeben.
+                </p>
+              </div>
+
+              {nowcast ? (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className={labelClass} htmlFor="wetter_lat">Breite (°N)</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        id="wetter_lat"
+                        name="wetter_lat"
+                        defaultValue={nowcast.wetter_lat == null ? "" : nowcast.wetter_lat.toFixed(2)}
+                        placeholder="z. B. 48.21"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass} htmlFor="wetter_lon">Länge (°O)</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        id="wetter_lon"
+                        name="wetter_lon"
+                        defaultValue={nowcast.wetter_lon == null ? "" : nowcast.wetter_lon.toFixed(2)}
+                        placeholder="z. B. 16.37"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Gespeichert wird auf zwei Nachkommastellen gerundet (etwa 1 km), also auf Gemeindeebene. Bitte nicht
+                    die Adresse eines Mitglieds eintragen. Beide Felder leer = kein Standort.
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-red-700">Die Now-Cast-Stammdaten konnten nicht geladen werden.</p>
+              )}
+            </div>
+
+            {nowcast && (
+              <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 mb-1">Anlagen der Gemeinschaft (heute)</h2>
+                  <p className="text-sm text-slate-500">
+                    Summe über die heute angemeldeten Einspeise-Zählpunkte. PV-Leistung und Speicher werden je
+                    Zählpunkt unter „Zählpunkt bearbeiten“ gepflegt.
+                  </p>
+                </div>
+                <dl className="grid grid-cols-2 gap-4">
+                  <Kennzahl label="PV-Zählpunkte" value={fmtZahl(nowcast.heute.pv_zaehlpunkte, 0)} />
+                  <Kennzahl label="Installierte PV-Leistung" value={`${fmtZahl(nowcast.heute.pv_kwp, 2)} kWp`} />
+                  <Kennzahl label="Zählpunkte mit Speicher" value={fmtZahl(nowcast.heute.speicher, 0)} />
+                  <Kennzahl label="Speicherkapazität" value={`${fmtZahl(nowcast.heute.speicher_kwh, 2)} kWh`} />
+                </dl>
+                {nowcast.heute.ohne_kwp > 0 && (
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+                    Bei {fmtZahl(nowcast.heute.ohne_kwp, 0)} von {fmtZahl(nowcast.heute.pv_zaehlpunkte, 0)} PV-Zählpunkten
+                    fehlt die kWp-Angabe; die Summe ist daher zu niedrig.
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
 

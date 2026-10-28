@@ -40,6 +40,41 @@ func (r *MeterPointRegistrationPeriodRepository) OpenPeriod(ctx context.Context,
 	return nil
 }
 
+// ConfirmPeriod verbucht die vom Netzbetreiber bestätigte Anmeldung eines Zählpunkts.
+// Ist schon ein Zeitraum offen, der zu dieser Zählpunkt-Zeile gehört oder verwaist ist
+// (meter_point_id NULL, z. B. nach Löschen und Neuanlegen des Zählpunkts), wird er auf
+// das bestätigte Datum gezogen und an die Zeile gehängt — OpenPeriod allein ließe ihn
+// mit dem alten Beginn stehen. Ein noch offener Zeitraum einer anderen, früheren Zeile
+// wird zum bestätigten Datum geschlossen, danach wird ein neuer eröffnet.
+func (r *MeterPointRegistrationPeriodRepository) ConfirmPeriod(ctx context.Context, eegID uuid.UUID, zaehlpunkt string, meterPointID uuid.UUID, registriertSeit time.Time, consentID, source string) error {
+	day := registriertSeit.UTC().Truncate(24 * time.Hour)
+	tag, err := r.db.Exec(ctx,
+		`UPDATE meter_point_registration_periods
+		 SET registriert_seit = $4,
+		     meter_point_id   = $3,
+		     consent_id       = COALESCE(NULLIF($5::text, ''), consent_id)
+		 WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL
+		   AND (meter_point_id IS NULL OR meter_point_id = $3)`,
+		eegID, zaehlpunkt, meterPointID, day, consentID,
+	)
+	if err != nil {
+		return fmt.Errorf("confirm registration period: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.db.Exec(ctx,
+		`UPDATE meter_point_registration_periods
+		 SET abgemeldet_am = $3, reason = 'abgeloest', source = $4
+		 WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL
+		   AND registriert_seit < $3`,
+		eegID, zaehlpunkt, day, source,
+	); err != nil {
+		return fmt.Errorf("close superseded registration period: %w", err)
+	}
+	return r.OpenPeriod(ctx, eegID, zaehlpunkt, meterPointID, registriertSeit, consentID, source)
+}
+
 // ClosePeriod closes whichever period is currently open for this Zählpunkt. No-op if
 // none is open.
 func (r *MeterPointRegistrationPeriodRepository) ClosePeriod(ctx context.Context, eegID uuid.UUID, zaehlpunkt string, abgemeldetAm time.Time, reason, source string) error {
@@ -71,6 +106,21 @@ func (r *MeterPointRegistrationPeriodRepository) ReopenLatestPeriod(ctx context.
 	)
 	if err != nil {
 		return fmt.Errorf("reopen registration period: %w", err)
+	}
+	return nil
+}
+
+// SetOpenPeriodStart updates registriert_seit (period start) of the currently open
+// period of a Zählpunkt. No-op when none is open. Used for manual date corrections.
+func (r *MeterPointRegistrationPeriodRepository) SetOpenPeriodStart(ctx context.Context, eegID uuid.UUID, zaehlpunkt string, date time.Time) error {
+	_, err := r.db.Exec(ctx,
+		`UPDATE meter_point_registration_periods
+		 SET registriert_seit = $3
+		 WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL`,
+		eegID, zaehlpunkt, date.UTC().Truncate(24*time.Hour),
+	)
+	if err != nil {
+		return fmt.Errorf("update open registration period start: %w", err)
 	}
 	return nil
 }

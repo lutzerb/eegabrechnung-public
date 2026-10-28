@@ -48,6 +48,9 @@ services:
       WEB_BASE_URL: "${WEB_BASE_URL:-http://localhost:3001}"
       EDA_WORKER_URL: "${EDA_WORKER_URL:-http://eegabrechnung-eda-worker:8081}"
       FORECAST_SERVICE_URL: "http://eegabrechnung-forecast:8200"
+      # Nur auf "true" setzen, wenn die API AUSSCHLIESSLICH hinter einem Reverse Proxy erreichbar
+      # ist, der X-Real-IP überschreibt (z. B. ingress-nginx) — sonst Rate-Limit fälschbar.
+      TRUST_PROXY_IP_HEADERS: "${TRUST_PROXY_IP_HEADERS:-false}"
     volumes:
       - eegabrechnung_invoice_data:/data/invoices
       - eegabrechnung_document_data:/data/documents
@@ -92,6 +95,10 @@ services:
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set}"
       NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8101}"
       API_INTERNAL_URL: "http://eegabrechnung-api:8080"
+      # "true" = Magic-Link meldet automatisch an (kein zusätzlicher Klick), siehe web/app/portal/[token]/AutoLoginForm.tsx
+      PORTAL_MAGICLINK_AUTOLOGIN: "${PORTAL_MAGICLINK_AUTOLOGIN:-false}"
+      # "true" = Beitrittsformular merkt sich Eingaben 7 Tage im Browser (localStorage), siehe web/app/onboarding/[eegId]/OnboardingForm.tsx
+      ONBOARDING_DRAFT_AUTOSAVE: "${ONBOARDING_DRAFT_AUTOSAVE:-false}"
     depends_on:
       - eegabrechnung-api
 

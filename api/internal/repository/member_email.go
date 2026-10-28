@@ -32,6 +32,11 @@ func (r *MemberEmailRepository) UpdateRecipientCount(ctx context.Context, id uui
 	return err
 }
 
+func (r *MemberEmailRepository) IncrementRecipientCount(ctx context.Context, id uuid.UUID) error {
+	_, err := r.db.Exec(ctx, `UPDATE member_email_campaigns SET recipient_count = recipient_count + 1 WHERE id=$1`, id)
+	return err
+}
+
 func (r *MemberEmailRepository) List(ctx context.Context, eegID uuid.UUID) ([]domain.MemberEmailCampaign, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, eeg_id, subject, html_body, recipient_count, attachments_json, created_at

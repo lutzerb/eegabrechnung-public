@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // CMRevokeDoc holds the parsed fields from an inbound CMRevoke message.
@@ -38,6 +39,22 @@ func (d *CMRevokeDoc) ReasonText() string {
 		return d.Reason
 	}
 	return "(kein Grund angegeben)"
+}
+
+// ConsentEndDate parses ConsentEnd as a calendar day (midnight UTC). Wiener Netze send the
+// field as xs:date with a time-zone suffix ("2026-09-30+02:00"), other Netzbetreiber without
+// one ("2026-09-30") — a plain time.Parse("2006-01-02") rejects the first form, which used
+// to abort the whole revoke handling before abgemeldet_am was set or the operator was told.
+// ok is false when the field is empty or not a date.
+func (d *CMRevokeDoc) ConsentEndDate() (t time.Time, ok bool) {
+	if strings.TrimSpace(d.ConsentEnd) == "" {
+		return time.Time{}, false
+	}
+	t, err := parseCRDateOnly(strings.TrimSpace(d.ConsentEnd))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // IsCMRevoke returns true if xmlStr looks like a CMRevoke document.

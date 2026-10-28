@@ -44,7 +44,58 @@ export function BackupRestoreSection({ eegId, eegName, displayName }: Props) {
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [missingSections, setMissingSections] = useState<SectionKey[]>([]);
   const [sections, setSections] = useState<Record<SectionKey, boolean>>(allSectionsChecked());
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  function filenameFrom(disposition: string | null): string {
+    if (!disposition) return "backup.json";
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    if (utf8) {
+      try {
+        return decodeURIComponent(utf8[1]);
+      } catch {
+        // fällt unten auf die ASCII-Variante zurück
+      }
+    }
+    const plain = /filename="([^"]+)"/i.exec(disposition);
+    return plain ? plain[1] : "backup.json";
+  }
+
+  // Bewusst per fetch statt <a download>: ein direkter Link lädt auch eine Fehlerantwort
+  // wortlos als Datei herunter. So landet ein Fehler als Meldung im UI (Fork, Patch 0042).
+  async function handleDownload() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const res = await fetch(backupHref);
+      if (!res.ok) {
+        let message = `Backup fehlgeschlagen (HTTP ${res.status}).`;
+        try {
+          const data = await res.json();
+          if (data?.error) message = String(data.error);
+        } catch {
+          // keine JSON-Antwort — Standardmeldung behalten
+        }
+        setDownloadError(message);
+        return;
+      }
+      const filename = filenameFrom(res.headers.get("Content-Disposition"));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setDownloadError("Netzwerkfehler beim Backup-Download.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   const confirmRequired = eegName;
   const confirmed = confirmText === confirmRequired;
@@ -166,16 +217,27 @@ export function BackupRestoreSection({ eegId, eegName, displayName }: Props) {
             Alle auswählen
           </button>
         </div>
-        <a
-          href={backupHref}
-          download
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm bg-slate-100 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors font-medium"
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={downloading || checkedKeys.length === 0}
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm bg-slate-100 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-200 transition-colors font-medium disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
           </svg>
-          Backup herunterladen
-        </a>
+          {downloading ? "Backup wird erstellt…" : "Backup herunterladen"}
+        </button>
+        {downloading && (
+          <p className="text-xs text-slate-500 mt-2">
+            Bei EEGs mit vielen Messwerten kann das eine Weile dauern — Seite offen lassen.
+          </p>
+        )}
+        {downloadError && (
+          <div className="mt-3 p-3 rounded-lg text-sm bg-red-50 border border-red-200 text-red-700">
+            {downloadError}
+          </div>
+        )}
       </div>
 
       {/* Restore */}

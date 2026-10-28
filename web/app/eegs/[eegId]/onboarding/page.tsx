@@ -34,6 +34,7 @@ interface OnboardingRequest {
   converted_member_id?: string;
   created_at: string;
   updated_at: string;
+  referred_by_name?: string;
 }
 
 const API = process.env.API_INTERNAL_URL || "http://localhost:8080";
@@ -308,6 +309,9 @@ export default async function OnboardingAdminPage({ params, searchParams }: Prop
                     </Link>
                     {req.name2 && (
                       <div className="text-xs text-slate-500">{req.name2}</div>
+                    )}
+                    {req.referred_by_name && (
+                      <div className="text-xs text-emerald-700">Empfohlen von {req.referred_by_name}</div>
                     )}
                     {req.iban && (
                       <div className="text-xs text-slate-400 font-mono">

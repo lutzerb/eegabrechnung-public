@@ -1,0 +1,1 @@
+ALTER TABLE eegs ADD COLUMN referral_enabled BOOLEAN NOT NULL DEFAULT true;

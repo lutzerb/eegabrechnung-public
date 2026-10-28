@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { getEEG, listEDAMessages, listEDAProcesses, listEDAErrors, getEDAWorkerStatus, listMembers, listActiveNetzbetreiber, type EDAMessage, type EDAProcess, type EDAError, type EDAWorkerStatus, type ActiveNetzbetreiber } from "@/lib/api";
+import { isOpenProcess } from "@/lib/eda-process-state";
 import Link from "next/link";
 import { EDAActionForms, PollNowButton } from "@/components/eda-action-forms";
 import { EDAProcessesTable } from "@/components/eda-processes-table";
@@ -111,9 +112,7 @@ export default async function EDAPage({ params, searchParams }: Props) {
     eeg?.eda_imap_host && eeg?.has_eda_imap_password &&
     eeg?.eda_smtp_host && eeg?.has_eda_smtp_password
   );
-  const openCount = processes.filter(
-    (p) => !["confirmed", "completed", "rejected", "error"].includes(p.status)
-  ).length;
+  const openCount = processes.filter(isOpenProcess).length;
 
   const tabHref = (key: string) => `/eegs/${eegId}/eda?tab=${key}`;
 

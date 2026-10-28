@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -21,6 +22,7 @@ type MeterPointHandler struct {
 	readingRepo    *repository.ReadingRepository
 	edaMsgRepo     *repository.EDAMessageRepository
 	obisCache      *obisIndexCache
+	onboardingRepo *repository.OnboardingRepository
 }
 
 func NewMeterPointHandler(meterPointRepo *repository.MeterPointRepository, memberRepo *repository.MemberRepository, eegRepo *repository.EEGRepository, edaProcRepo *repository.EDAProcessRepository, readingRepo *repository.ReadingRepository, edaMsgRepo *repository.EDAMessageRepository) *MeterPointHandler {
@@ -33,6 +35,12 @@ func NewMeterPointHandler(meterPointRepo *repository.MeterPointRepository, membe
 		edaMsgRepo:     edaMsgRepo,
 		obisCache:      newOBISIndexCache(),
 	}
+}
+
+// SetOnboardingRepo wires the onboarding repository so that a manually set
+// registriert_seit also marks the member's onboarding request active.
+func (h *MeterPointHandler) SetOnboardingRepo(repo *repository.OnboardingRepository) {
+	h.onboardingRepo = repo
 }
 
 type meterPointRequest struct {
@@ -258,6 +266,23 @@ func (h *MeterPointHandler) UpdateMeterPoint(w http.ResponseWriter, r *http.Requ
 		existing.AbgemeldetAm = &t
 	}
 
+	// The edit form always sends registriert_seit ("Aktiv seit") — it was parsed
+	// but never applied here, so a corrected date silently reverted on reload.
+	// Only a date that actually differs counts as a change, so saving other
+	// fields doesn't touch the registration history.
+	registriertSeitChanged := false
+	if req.RegistriertSeit != "" {
+		t, err := time.Parse("2006-01-02", req.RegistriertSeit)
+		if err != nil {
+			jsonError(w, "invalid registriert_seit format (expected YYYY-MM-DD)", http.StatusBadRequest)
+			return
+		}
+		if existing.RegistriertSeit == nil || existing.RegistriertSeit.Format("2006-01-02") != req.RegistriertSeit {
+			existing.RegistriertSeit = &t
+			registriertSeitChanged = true
+		}
+	}
+
 	if err := h.meterPointRepo.Update(r.Context(), existing); err != nil {
 		jsonError(w, "failed to update meter point", http.StatusInternalServerError)
 		return
@@ -273,6 +298,25 @@ func (h *MeterPointHandler) UpdateMeterPoint(w http.ResponseWriter, r *http.Requ
 		if err := h.meterPointRepo.ReopenPeriodManual(r.Context(), existing.EegID, existing.Zaehlpunkt); err != nil {
 			jsonError(w, "failed to update registration history", http.StatusInternalServerError)
 			return
+		}
+	}
+
+	// A manually corrected start date also moves the start of the open
+	// registration period, so the history timeline matches the badge.
+	if registriertSeitChanged && existing.RegistriertSeit != nil {
+		if err := h.meterPointRepo.SetPeriodStartManual(r.Context(), existing.EegID, existing.Zaehlpunkt, *existing.RegistriertSeit); err != nil {
+			jsonError(w, "failed to update registration history", http.StatusInternalServerError)
+			return
+		}
+		// A manually set start date means the registration was confirmed outside
+		// the EDA flow (e.g. in the network operator's portal), so ABSCHLUSS_ECON
+		// never arrives. Mark the onboarding request active the same way the EDA
+		// worker does, so the 72h "Beitritt abschließen" reminders stop.
+		// Best-effort: saving the meter point must not fail because of it.
+		if h.onboardingRepo != nil {
+			if err := h.onboardingRepo.SetActiveByMeterPoint(r.Context(), existing.ID); err != nil {
+				slog.Warn("meter point: could not mark onboarding request active", "meter_point_id", existing.ID, "error", err)
+			}
 		}
 	}
 

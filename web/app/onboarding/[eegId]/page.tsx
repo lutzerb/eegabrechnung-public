@@ -23,6 +23,7 @@ export default async function OnboardingPage({ params, searchParams }: Props) {
   let contractText = "";
   let documents: PublicDocument[] = [];
   let referralOptions: string[] = [];
+  let referralEnabled = false;
   let gemeinschaftTyp = "";
   let edaNetzbetreiberId = "";
 
@@ -38,6 +39,7 @@ export default async function OnboardingPage({ params, searchParams }: Props) {
       contractText = data.onboarding_contract_text || "";
       documents = data.documents || [];
       referralOptions = data.referral_options || [];
+      referralEnabled = data.referral_enabled === true;
       gemeinschaftTyp = data.gemeinschaft_typ || "";
       edaNetzbetreiberId = data.eda_netzbetreiber_id || "";
     } else {
@@ -157,7 +159,8 @@ export default async function OnboardingPage({ params, searchParams }: Props) {
           contractText={contractText}
           documents={documents}
           referralOptions={referralOptions}
-          referralCode={ref}
+          referralCode={referralEnabled ? ref : undefined}
+          referralEnabled={referralEnabled}
           verifiedEmail={verifiedEmail}
           verifiedName1={verifiedName1}
           verifiedName2={verifiedName2}
@@ -165,6 +168,7 @@ export default async function OnboardingPage({ params, searchParams }: Props) {
           edaNetzbetreiberId={edaNetzbetreiberId}
           knownNetzbetreiberPrefixes={knownNetzbetreiberPrefixes}
           netzbetreiberOverrides={netzbetreiberOverrides}
+          draftAutosave={process.env.ONBOARDING_DRAFT_AUTOSAVE === "true"}
         />
         <p className="text-center text-xs text-slate-400 mt-6">
           Ihre Daten werden verschlüsselt übertragen und gemäß DSGVO

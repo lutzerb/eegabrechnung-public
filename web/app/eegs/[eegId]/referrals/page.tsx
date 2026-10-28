@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import GrantBonusButton from "./GrantBonusButton";
 import CancelBonusButton from "./CancelBonusButton";
+import ReferralSettings from "./ReferralSettings";
 
 interface Props {
   params: Promise<{ eegId: string }>;
@@ -61,6 +62,7 @@ export default async function ReferralsPage({ params }: Props) {
   const bonuses: ReferralBonus[] = bonusesRes.ok ? await bonusesRes.json() : [];
   const eeg = eegRes.ok ? await eegRes.json() : null;
   const defaultAmount = eeg?.referral_bonus_eur ?? 5;
+  const enabled = eeg?.referral_enabled ?? false;
 
   return (
     <div className="max-w-4xl mx-auto py-8 px-4">
@@ -72,6 +74,14 @@ export default async function ReferralsPage({ params }: Props) {
         </p>
       </div>
 
+      <ReferralSettings eegId={eegId} enabled={enabled} bonusEur={defaultAmount} />
+
+      {!enabled && (
+        <p className="mb-6 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+          Mitglieder werben Mitglieder ist deaktiviert — es werden keine neuen Werbungen angeboten.
+        </p>
+      )}
+
       <div className="bg-white rounded-xl border border-slate-200 mb-6">
         <div className="px-5 py-4 border-b border-slate-100">
           <h2 className="text-sm font-semibold text-slate-900">
@@ -80,7 +90,7 @@ export default async function ReferralsPage({ params }: Props) {
         </div>
         {eligible.length === 0 ? (
           <p className="px-5 py-6 text-sm text-slate-500">
-            Keine offenen Werbungen. Mitglieder finden ihren persönlichen Einladungslink im
+            Keine offenen Werbungen. Eine Werbung erscheint hier, sobald das geworbene Mitglied aktiv ist (Anmeldung vom Netzbetreiber bestätigt). Mitglieder finden ihren persönlichen Einladungslink im
             Mitglieder-Portal unter &bdquo;Mitglieder werben&ldquo;.
           </p>
         ) : (

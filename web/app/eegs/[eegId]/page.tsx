@@ -1,6 +1,7 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { getEEG, getStats, listMembers, listEDAProcesses, listBillingRuns, countSepaReturns, listGapAlerts, type EEGStats } from "@/lib/api";
+import { isOverdueProcess, isUrgentProcess } from "@/lib/eda-process-state";
 import Link from "next/link";
 import { eegDisplayName } from "@/lib/eeg-display-name";
 
@@ -108,15 +109,8 @@ export default async function EEGOverviewPage({ params }: Props) {
   // 1. Members without IBAN
   const membersWithoutIban = members.filter((m) => !m.iban || m.iban.trim() === "");
 
-  // 2. Open EDA processes with deadline < 7 days
-  const openStatuses = ["pending", "sent", "first_confirmed", "confirmed"];
-  const urgentEdaProcesses = edaProcesses.filter((p) => {
-    if (!openStatuses.includes(p.status)) return false;
-    if (!p.deadline_at) return false;
-    const dl = new Date(p.deadline_at);
-    const diffDays = (dl.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
-    return diffDays < 7;
-  });
+  // 2. Open EDA processes with deadline < 7 days — Definition siehe lib/eda-process-state.
+  const urgentEdaProcesses = edaProcesses.filter((p) => isUrgentProcess(p, now));
 
   // 3. Last billing run age
   const activeBillingRuns = billingRuns.filter((r) => r.status !== "cancelled");
@@ -145,7 +139,7 @@ export default async function EEGOverviewPage({ params }: Props) {
   }
 
   if (urgentEdaProcesses.length > 0) {
-    const overdue = urgentEdaProcesses.filter((p) => new Date(p.deadline_at!) < now);
+    const overdue = urgentEdaProcesses.filter((p) => isOverdueProcess(p, now));
     const color = overdue.length > 0 ? "red" : "yellow";
     alerts.push(
       <AlertCard

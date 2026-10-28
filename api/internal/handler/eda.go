@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,6 +128,25 @@ func (h *EDAHandler) ListActiveNetzbetreiber(w http.ResponseWriter, r *http.Requ
 		result[i] = activeNetzbetreiberResponse{ID: info.ID, Name: info.Name, Unresolved: info.Unresolved}
 	}
 	jsonOK(w, result)
+}
+
+// resolveEnergyDirection determines the EnergyDirection sent to the Netzbetreiber.
+// The meter point row is the source of truth: a direction that disagrees with the
+// Netzbetreiber's records is answered with ABLEHNUNG_ECON / ResponseCode 104
+// ("Falsche Energierichtung"). The request body only counts when no meter point
+// row exists for the Zählpunkt yet; CONSUMPTION is the last fallback.
+func resolveEnergyDirection(zaehlpunkt, meterPointDirection, requested string) string {
+	if meterPointDirection != "" {
+		if requested != "" && requested != meterPointDirection {
+			slog.Warn("energy_direction from request contradicts meter point, using meter point",
+				"zaehlpunkt", zaehlpunkt, "requested", requested, "meter_point", meterPointDirection)
+		}
+		return meterPointDirection
+	}
+	if requested != "" {
+		return requested
+	}
+	return "CONSUMPTION"
 }
 
 // anmeldungRequest is the body for POST /eda/anmeldung.
@@ -268,13 +288,7 @@ func (h *EDAHandler) Anmeldung(w http.ResponseWriter, r *http.Request) {
 	// silently diverge from what was registered with the Netzbetreiber for this
 	// Zählpunkt. Only fall back to the client-supplied value (and finally to
 	// CONSUMPTION) when no meter point row exists yet to read it from.
-	energyDirection := storedDirection
-	if energyDirection == "" {
-		energyDirection = req.EnergyDirection
-	}
-	if energyDirection == "" {
-		energyDirection = "CONSUMPTION"
-	}
+	energyDirection := resolveEnergyDirection(req.Zaehlpunkt, storedDirection, req.EnergyDirection)
 
 	xmlBody, err := edaxml.BuildCMRequest(edaxml.CMRequestParams{
 		From:            eeg.EdaMarktpartnerID,
@@ -297,15 +311,16 @@ func (h *EDAHandler) Anmeldung(w http.ResponseWriter, r *http.Request) {
 	deadline := now.AddDate(0, 2, 0) // 2 months (EAG §16e Abs. 1)
 
 	proc := &domain.EDAProcess{
-		EegID:          eegID,
-		MeterPointID:   mpID,
-		ProcessType:    "EC_REQ_ONL",
-		Status:         "pending",
-		ConversationID: convID,
-		Zaehlpunkt:     req.Zaehlpunkt,
-		ShareType:      req.ShareType,
-		InitiatedAt:    now,
-		DeadlineAt:     &deadline,
+		EegID:           eegID,
+		MeterPointID:    mpID,
+		ProcessType:     "EC_REQ_ONL",
+		Status:          "pending",
+		ConversationID:  convID,
+		Zaehlpunkt:      req.Zaehlpunkt,
+		ShareType:       h.eegRepo.ResolveShareType(r.Context(), eeg),
+		EnergyDirection: energyDirection,
+		InitiatedAt:     now,
+		DeadlineAt:      &deadline,
 	}
 	if !validFrom.IsZero() {
 		proc.ValidFrom = &validFrom
@@ -437,14 +452,9 @@ func (h *EDAHandler) TeilnahmefaktorAendern(w http.ResponseWriter, r *http.Reque
 	if ecDisModel == "" {
 		ecDisModel = "D"
 	}
-	energyDirection := req.EnergyDirection
-	if energyDirection == "" {
-		energyDirection = "CONSUMPTION"
-	}
-	shareType := req.ShareType
-	if shareType == "" {
-		shareType = "GC"
-	}
+	// ECType is fixed by the Gemeinschaftstyp (Wiener Netze reports RC_R for an
+	// EEG) — the request field is ignored, like ecDisModel above.
+	shareType := h.eegRepo.ResolveShareType(r.Context(), eeg)
 
 	// DateTo: parse optional date_to field.
 	var dateTo time.Time
@@ -481,15 +491,21 @@ func (h *EDAHandler) TeilnahmefaktorAendern(w http.ResponseWriter, r *http.Reque
 	// rejects with ABLEHNUNG_CPF ResponseCode 82 ("Prozessdatum falsch"), since
 	// "supplied since" can't lie in the future. Falls back to validFrom only
 	// when the meter point (or its registriert_seit) can't be resolved.
+	//
+	// The meter point's Energierichtung is authoritative here as well, same as in
+	// Anmeldung: a request value that disagrees is rejected with ResponseCode 104.
 	var mpID *uuid.UUID
+	var mpDirection string
 	dateActivate := validFrom
 	if mp, err := h.mpRepo.GetLatestByZaehlpunktInEEG(r.Context(), eegID, req.Zaehlpunkt); err == nil {
 		id := mp.ID
 		mpID = &id
+		mpDirection = mp.Energierichtung
 		if mp.RegistriertSeit != nil {
 			dateActivate = *mp.RegistriertSeit
 		}
 	}
+	energyDirection := resolveEnergyDirection(req.Zaehlpunkt, mpDirection, req.EnergyDirection)
 
 	convID := uuid.NewString()
 	xmlBody, err := edaxml.BuildECMPList(edaxml.ECMPListParams{

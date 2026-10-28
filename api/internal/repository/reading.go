@@ -185,6 +185,33 @@ func (r *ReadingRepository) GetAllByEEG(ctx context.Context, eegID uuid.UUID) ([
 	return result, rows.Err()
 }
 
+// StreamAllByEEG walks every energy reading of an EEG in ts order and hands each row
+// to fn (Fork, Patch 0042). Unlike GetAllByEEG it never materialises the full result
+// set, so memory stays flat for EEGs with hundreds of thousands of readings.
+func (r *ReadingRepository) StreamAllByEEG(ctx context.Context, eegID uuid.UUID, fn func(domain.EnergyReading) error) error {
+	q := `SELECT er.id, er.meter_point_id, er.ts, er.wh_total, er.wh_community, er.wh_self, er.source, er.quality
+	      FROM energy_readings er
+	      JOIN meter_points mp ON mp.id = er.meter_point_id
+	      JOIN members m ON m.id = mp.member_id
+	      WHERE m.eeg_id = $1
+	      ORDER BY er.ts, er.meter_point_id`
+	rows, err := r.db.Query(ctx, q, eegID)
+	if err != nil {
+		return fmt.Errorf("query: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rd domain.EnergyReading
+		if err := rows.Scan(&rd.ID, &rd.MeterPointID, &rd.Ts, &rd.WhTotal, &rd.WhCommunity, &rd.WhSelf, &rd.Source, &rd.Quality); err != nil {
+			return fmt.Errorf("scan: %w", err)
+		}
+		if err := fn(rd); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // GetCoverageByYear returns per-day reading counts for a given EEG and year.
 func (r *ReadingRepository) GetCoverageByYear(ctx context.Context, eegID uuid.UUID, year int) ([]CoverageDay, error) {
 	start := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -392,7 +419,7 @@ type PortalEnergyRow struct {
 // GetMemberEnergy returns aggregated energy for a member with configurable granularity and date range.
 // granularity must be one of: "year", "month", "day", "15min".
 // The period label is pre-formatted in Europe/Vienna time to avoid client-side timezone gymnastics.
-func (r *ReadingRepository) GetMemberEnergy(ctx context.Context, memberID uuid.UUID, from, to time.Time, granularity string) ([]PortalEnergyRow, error) {
+func (r *ReadingRepository) GetMemberEnergy(ctx context.Context, memberID uuid.UUID, from, to time.Time, granularity string, includeL3 bool) ([]PortalEnergyRow, error) {
 	var periodExpr, periodFmt string
 	switch granularity {
 	case "15min":
@@ -424,6 +451,9 @@ func (r *ReadingRepository) GetMemberEnergy(ctx context.Context, memberID uuid.U
 		  AND er.quality != 'L3'
 		GROUP BY %s
 		ORDER BY %s ASC`, periodExpr, periodFmt, periodExpr, periodExpr)
+	if includeL3 {
+		q = strings.Replace(q, "er.quality != 'L3'", "TRUE", 1)
+	}
 
 	rows, err := r.db.Query(ctx, q, memberID, from, to)
 	if err != nil {

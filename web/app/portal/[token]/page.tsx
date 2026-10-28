@@ -1,9 +1,13 @@
+import AutoLoginForm from "./AutoLoginForm";
+
 export default async function PortalActivatePage({
   params,
 }: {
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  // Option (Standard aus): Anmeldung ohne zusätzlichen Klick, siehe AutoLoginForm.
+  const autoLogin = process.env.PORTAL_MAGICLINK_AUTOLOGIN === "true";
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
@@ -28,18 +32,29 @@ export default async function PortalActivatePage({
             Mitglieder-Portal
           </h1>
           <p className="text-gray-500 mt-2 text-sm">
-            Klicken Sie auf den Button, um sich anzumelden.
+            {autoLogin
+              ? <>Sie werden angemeldet &hellip;</>
+              : "Klicken Sie auf den Button, um sich anzumelden."}
           </p>
         </div>
 
-        <form action={`/portal/${token}/activate`} method="POST">
-          <button
-            type="submit"
-            className="w-full bg-green-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-green-700 active:bg-green-800 transition-colors"
-          >
-            Jetzt anmelden
-          </button>
-        </form>
+        {autoLogin ? (
+          <>
+            <AutoLoginForm token={token} />
+            <p className="text-xs text-gray-400 mt-3">
+              Falls es nicht automatisch weitergeht, klicken Sie bitte auf den Button.
+            </p>
+          </>
+        ) : (
+          <form action={`/portal/${token}/activate`} method="POST">
+            <button
+              type="submit"
+              className="w-full bg-green-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-green-700 active:bg-green-800 transition-colors"
+            >
+              Jetzt anmelden
+            </button>
+          </form>
+        )}
 
         <p className="text-xs text-gray-400 mt-5">
           Dieser Link ist 30 Minuten gültig und kann nur einmal verwendet

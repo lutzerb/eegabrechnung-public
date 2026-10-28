@@ -78,12 +78,13 @@ const eegCols = `e.id, organization_id, gemeinschaft_id, gemeinschaft_typ, netzb
 	eda_imap_host, eda_imap_user, eda_imap_password_enc,
 	eda_smtp_host, eda_smtp_user, eda_smtp_password_enc, eda_smtp_from,
 	smtp_host, smtp_user, smtp_password_enc, smtp_from,
-	referral_bonus_eur,
+	referral_bonus_eur, referral_enabled,
 	report_chart_color_ausgetauscht, report_chart_color_restbedarf,
 	report_chart_color_einspeisung_eeg, report_chart_color_resteinspeisung,
 	report_chart_color_billed_einspeisung, report_chart_color_billed_bezug,
 	report_chart_color_einnahmen, report_chart_color_gutschriften,
 	report_chart_color_member_einspeisung, report_chart_color_member_bezug,
+	onboarding_reminder_enabled,
 	e.created_at,
 	organizations.portal_base_url`
 
@@ -135,12 +136,13 @@ func (r *EEGRepository) scanEEG(row interface{ Scan(...any) error }, e *domain.E
 		&edaImapHost, &edaImapUser, &edaImapPwEnc,
 		&edaSmtpHost, &edaSmtpUser, &edaSmtpPwEnc, &edaSmtpFrom,
 		&smtpHost, &smtpUser, &smtpPwEnc, &smtpFrom,
-		&e.ReferralBonusEur,
+		&e.ReferralBonusEur, &e.ReferralEnabled,
 		&e.ReportChartColorAusgetauscht, &e.ReportChartColorRestbedarf,
 		&e.ReportChartColorEinspeisungEeg, &e.ReportChartColorResteinspeisung,
 		&e.ReportChartColorBilledEinspeisung, &e.ReportChartColorBilledBezug,
 		&e.ReportChartColorEinnahmen, &e.ReportChartColorGutschriften,
 		&e.ReportChartColorMemberEinspeisung, &e.ReportChartColorMemberBezug,
+		&e.OnboardingReminderEnabled,
 		&e.CreatedAt,
 		&e.PortalBaseURL,
 	)
@@ -344,7 +346,8 @@ func (r *EEGRepository) Update(ctx context.Context, eeg *domain.EEG) error {
 	        report_chart_color_gutschriften=$117,
 	        report_chart_color_member_einspeisung=$118,
 	        report_chart_color_member_bezug=$119,
-	        kundenkonto_start=$120
+	        kundenkonto_start=$120,
+	        onboarding_reminder_enabled=$121
 	      WHERE id=$50 AND organization_id=$51`
 	// Note: logo_path and auto_billing_last_run_at are not updated via this method.
 	days := eeg.SepaPreNotificationDays
@@ -440,6 +443,7 @@ func (r *EEGRepository) Update(ctx context.Context, eeg *domain.EEG) error {
 		eeg.ReportChartColorMemberEinspeisung,
 		eeg.ReportChartColorMemberBezug,
 		eeg.KundenkontoStart,
+		eeg.OnboardingReminderEnabled,
 	)
 	return err
 }
@@ -644,4 +648,10 @@ func (r *EEGRepository) Delete(ctx context.Context, id, orgID uuid.UUID) error {
 		return fmt.Errorf("not found")
 	}
 	return nil
+}
+
+// UpdateReferralSettings sets the per-EEG "Mitglieder werben Mitglieder" switch and default bonus amount.
+func (r *EEGRepository) UpdateReferralSettings(ctx context.Context, eegID uuid.UUID, enabled bool, bonusEur float64) error {
+	_, err := r.db.Exec(ctx, `UPDATE eegs SET referral_enabled=$2, referral_bonus_eur=$3 WHERE id=$1`, eegID, enabled, bonusEur)
+	return err
 }

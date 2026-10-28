@@ -22,3 +22,32 @@ func TestAllowsMultiNetzbetreiber(t *testing.T) {
 		}
 	}
 }
+
+func TestShareTypeFor(t *testing.T) {
+	cases := []struct{ typ, override, want string }{
+		{GemeinschaftEEG, "", "RC_R"},
+		{GemeinschaftEEG, "RC_L", "RC_L"},
+		{GemeinschaftEEG, "RC_R", "RC_R"},
+		{GemeinschaftEEG, "CC", "RC_R"}, // invalid override ignored
+		{GemeinschaftGEA, "", "GC"},
+		{GemeinschaftGEA, "RC_L", "GC"}, // override only for EEG
+		{GemeinschaftBEG, "", "CC"},
+		{GemeinschaftP2P, "", "GC"},
+		{GemeinschaftEVA, "", "GC"},
+		{"", "", "GC"},
+	}
+	for _, c := range cases {
+		if got := ShareTypeFor(c.typ, c.override); got != c.want {
+			t.Errorf("ShareTypeFor(%q, %q) = %q, want %q", c.typ, c.override, got, c.want)
+		}
+	}
+}
+
+func TestValidShareTypeOverride(t *testing.T) {
+	if !ValidShareTypeOverride(GemeinschaftGEA, "") || !ValidShareTypeOverride(GemeinschaftEEG, "RC_L") {
+		t.Error("empty always valid, RC_L valid for EEG")
+	}
+	if ValidShareTypeOverride(GemeinschaftGEA, "RC_L") || ValidShareTypeOverride(GemeinschaftEEG, "GC") {
+		t.Error("RC_L only for EEG, GC never an override")
+	}
+}

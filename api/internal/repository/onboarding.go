@@ -374,7 +374,8 @@ func (r *OnboardingRepository) FindNeedingReminder(ctx context.Context, delay ti
 	            AND lower(m.email) = lower(o.email)
 	            AND m.status != 'INACTIVE'
 	            AND (o.converted_member_id IS NULL OR m.id != o.converted_member_id)
-	        )`
+	        )
+	        AND e.onboarding_reminder_enabled = true`
 
 	rows, err := r.db.Query(ctx, q, fmt.Sprintf("%.0f seconds", delay.Seconds()))
 	if err != nil {
@@ -412,25 +413,38 @@ type AbandonedEmailVerification struct {
 }
 
 // FindAbandonedEmailVerifications returns email verifications older than delay
-// where no onboarding_request was ever submitted for that email+eeg, and no
-// reminder has been sent yet. Skips demo EEGs.
-func (r *OnboardingRepository) FindAbandonedEmailVerifications(ctx context.Context, delay time.Duration) ([]AbandonedEmailVerification, error) {
+// (but younger than maxAge) where no onboarding_request was ever submitted for
+// that email+eeg, and no reminder has been sent yet. Skips demo EEGs and EEGs
+// with onboarding_reminder_enabled = false.
+//
+//   - Grouped by lower(ev.email), like the NOT EXISTS guard below. Grouping by
+//     ev.email made "Max@example.at" and "max@example.at" two groups and two
+//     reminders to the same person.
+//   - maxAge bounds the window. Without it every row with reminder_sent_at IS
+//     NULL qualifies forever — including rows from before an EEG had SMTP set
+//     up or had the reminders switched on, which would all go out at once.
+func (r *OnboardingRepository) FindAbandonedEmailVerifications(ctx context.Context, delay, maxAge time.Duration) ([]AbandonedEmailVerification, error) {
 	q := `
-		SELECT DISTINCT ON (ev.eeg_id, ev.email)
+		SELECT DISTINCT ON (ev.eeg_id, lower(ev.email))
 		       ev.id, ev.eeg_id, ev.email, ev.name1
 		FROM onboarding_email_verifications ev
 		JOIN eegs e ON e.id = ev.eeg_id
 		WHERE ev.created_at < now() - $1::interval
+		  AND ev.created_at > now() - $2::interval
 		  AND ev.reminder_sent_at IS NULL
 		  AND e.is_demo = false
+		  AND e.onboarding_reminder_enabled = true
 		  AND NOT EXISTS (
 		    SELECT 1 FROM onboarding_requests o
 		    WHERE o.eeg_id = ev.eeg_id
 		      AND lower(o.email) = lower(ev.email)
 		  )
-		ORDER BY ev.eeg_id, ev.email, ev.created_at DESC`
+		ORDER BY ev.eeg_id, lower(ev.email), ev.created_at DESC`
 
-	rows, err := r.db.Query(ctx, q, fmt.Sprintf("%.0f seconds", delay.Seconds()))
+	rows, err := r.db.Query(ctx, q,
+		fmt.Sprintf("%.0f seconds", delay.Seconds()),
+		fmt.Sprintf("%.0f seconds", maxAge.Seconds()),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
@@ -450,11 +464,29 @@ func (r *OnboardingRepository) FindAbandonedEmailVerifications(ctx context.Conte
 // verification row for the given eeg+email, not just the one that was actually emailed —
 // a user can accumulate several rows by retrying the "enter your email" step, and without
 // this they'd get one reminder email per leftover row on subsequent hourly runs.
-func (r *OnboardingRepository) SetEmailVerifyReminderSent(ctx context.Context, eegID uuid.UUID, email string) error {
-	_, err := r.db.Exec(ctx,
+//
+// Returns the number of rows stamped so the caller can log duplicates.
+func (r *OnboardingRepository) SetEmailVerifyReminderSent(ctx context.Context, eegID uuid.UUID, email string) (int64, error) {
+	tag, err := r.db.Exec(ctx,
 		`UPDATE onboarding_email_verifications SET reminder_sent_at = now()
 		 WHERE eeg_id = $1 AND lower(email) = lower($2) AND reminder_sent_at IS NULL`,
 		eegID, email,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// SetReferralCodeEntered stores the (normalized) referral code the applicant typed.
+func (r *OnboardingRepository) SetReferralCodeEntered(ctx context.Context, id uuid.UUID, code string) error {
+	_, err := r.db.Exec(ctx, `UPDATE onboarding_requests SET referral_code_entered = $2 WHERE id = $1`, id, code)
 	return err
+}
+
+// GetReferralCodeEntered returns the referral code the applicant typed ("" if none).
+func (r *OnboardingRepository) GetReferralCodeEntered(ctx context.Context, id uuid.UUID) string {
+	var code string
+	_ = r.db.QueryRow(ctx, `SELECT referral_code_entered FROM onboarding_requests WHERE id = $1`, id).Scan(&code)
+	return code
 }

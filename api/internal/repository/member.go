@@ -3,10 +3,10 @@ package repository
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -410,6 +410,16 @@ func (r *MemberRepository) Delete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("delete invoices: %w", err)
 	}
 
+	// Delete the registration periods of the member's meter points first: the FK only
+	// sets meter_point_id to NULL and would leave open periods behind (see
+	// MeterPointRepository.Delete).
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM meter_point_registration_periods
+		 WHERE meter_point_id IN (SELECT id FROM meter_points WHERE member_id = $1)`, id,
+	); err != nil {
+		return fmt.Errorf("delete registration periods: %w", err)
+	}
+
 	// Delete meter points
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM meter_points WHERE member_id = $1`, id,
@@ -513,16 +523,27 @@ type MeterPointInfo struct {
 	Richtung   string
 }
 
-// generateReferralCode creates a random referral code (8 bytes hex = 16 chars) —
-// long enough to resist enumeration (there is no public code-lookup endpoint;
-// codes are only ever resolved server-side, scoped to one EEG, at onboarding
-// submit time), short enough to share as a link.
+// generateReferralCode creates a random 8-char referral code (~40 bit) — short
+// enough to type/read out, random enough to resist guessing (lookups are scoped
+// to one EEG and rate-limited).
 func generateReferralCode() (string, error) {
+	// 8 chars from an unambiguous alphabet (no 0/O/1/I) — easy to read out or type.
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(b), nil
+	out := make([]byte, 8)
+	for i, v := range b {
+		out[i] = alphabet[int(v)%len(alphabet)]
+	}
+	return string(out), nil
+}
+
+// NormalizeReferralCode makes manually typed codes comparable: case-insensitive,
+// ignoring spaces and dashes (codes are displayed grouped as "ABCD-EFGH").
+func NormalizeReferralCode(code string) string {
+	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(code)))
 }
 
 // GetOrCreateReferralCode returns the member's personal "Mitglieder werben
@@ -550,10 +571,11 @@ func (r *MemberRepository) GetOrCreateReferralCode(ctx context.Context, memberID
 // nil, nil — never an error — so callers can silently ignore an invalid ref
 // param instead of leaking whether a code exists.
 func (r *MemberRepository) GetByReferralCodeInEEG(ctx context.Context, eegID uuid.UUID, code string) (*domain.Member, error) {
+	code = NormalizeReferralCode(code)
 	if code == "" {
 		return nil, nil
 	}
-	q := `SELECT ` + memberCols + ` FROM members WHERE eeg_id = $1 AND referral_code = $2`
+	q := `SELECT ` + memberCols + ` FROM members WHERE eeg_id = $1 AND UPPER(referral_code) = $2`
 	var m domain.Member
 	if err := scanMember(r.db.QueryRow(ctx, q, eegID, code), &m); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

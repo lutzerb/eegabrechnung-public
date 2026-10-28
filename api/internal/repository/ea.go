@@ -684,6 +684,8 @@ func (r *EARepository) DeleteUVA(ctx context.Context, id, eegID uuid.UUID) error
 }
 
 // CalcUVAKennzahlen computes UVA Kennzahlen from bookings for the given period.
+// E/A-Rechnung (Ist-Versteuerung): only the Zahlungsdatum counts — unpaid bookings
+// (zahlung_datum IS NULL) are not part of any UVA until they are paid.
 //
 // KZ mapping (per Austrian UStG and UVA form U30):
 //   UST_20  EINNAHME → KZ000+KZ022 (base), KZ056 (20% output tax)
@@ -708,9 +710,8 @@ func (r *EARepository) CalcUVAKennzahlen(ctx context.Context, eegID uuid.UUID, v
 	q := `SELECT ust_code, richtung, SUM(ABS(betrag_netto)), SUM(ABS(ust_betrag))
 	      FROM ea_buchungen
 	      WHERE eeg_id=$1
-	        AND COALESCE(zahlung_datum, beleg_datum) >= $2
-	        AND COALESCE(zahlung_datum, beleg_datum) <= $3
-	        AND (zahlung_datum IS NOT NULL OR beleg_datum IS NOT NULL)
+	        AND zahlung_datum >= $2
+	        AND zahlung_datum <= $3
 	        AND deleted_at IS NULL
 	      GROUP BY ust_code, richtung`
 	rows, err := r.db.Query(ctx, q, eegID, von, bis)

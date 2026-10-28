@@ -12,6 +12,24 @@ import (
 type EmailLogHandler struct {
 	emailLogRepo *repository.EmailLogRepository
 	eegRepo      *repository.EEGRepository
+	outboxRepo   *repository.EmailOutboxRepository
+}
+
+// SetOutbox enables the queue status endpoint.
+func (h *EmailLogHandler) SetOutbox(r *repository.EmailOutboxRepository) { h.outboxRepo = r }
+
+// OutboxStatus handles GET /eegs/{eegID}/email-outbox — mails waiting for an automatic retry.
+func (h *EmailLogHandler) OutboxStatus(w http.ResponseWriter, r *http.Request) {
+	_, eeg, ok := requireEEGAccess(w, r, h.eegRepo)
+	if !ok {
+		return
+	}
+	st, err := h.outboxRepo.Status(r.Context(), eeg.ID)
+	if err != nil {
+		jsonError(w, "failed to load outbox status", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, st)
 }
 
 func NewEmailLogHandler(emailLogRepo *repository.EmailLogRepository, eegRepo *repository.EEGRepository) *EmailLogHandler {

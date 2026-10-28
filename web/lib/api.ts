@@ -18,7 +18,9 @@ export interface EEG {
   zaehlpunkts_gebuehr_eur: number; // fee per active meter point per member per period
   servicegebuehr_bezug_ct_kwh: number; // ct/kWh, optional service fee on consumption, own invoice line
   servicegebuehr_einspeisung_ct_kwh: number; // ct/kWh, optional service fee on generation, own invoice line
+  min_invoice_amount_eur?: number; // Mindestbetrag je Rechnung (portal open-balance card), 0 = off
   referral_bonus_eur: number; // default "Mitglieder werben Mitglieder" bonus amount, editable per grant
+  referral_enabled: boolean;
   billing_period: string;      // monthly|quarterly|semiannual|annual
   invoice_number_prefix: string;
   invoice_number_digits: number;
@@ -69,6 +71,8 @@ export interface EEG {
   // Gap alert
   gap_alert_enabled?: boolean;
   gap_alert_threshold_days?: number;  // default 5
+  // Onboarding reminders (72h follow-ups), default true
+  onboarding_reminder_enabled?: boolean;
   // Energy imbalance warning (generation vs. consumption balance on billing runs)
   energy_imbalance_threshold_promille?: number; // ‰, default 1
   // Member portal
@@ -194,7 +198,8 @@ export interface UpdateEEGRequest {
   zaehlpunkts_gebuehr_eur: number;
   servicegebuehr_bezug_ct_kwh: number;
   servicegebuehr_einspeisung_ct_kwh: number;
-  referral_bonus_eur: number;
+  min_invoice_amount_eur?: number; // Mindestbetrag je Rechnung, 0 = off
+  referral_bonus_eur?: number;
   billing_period: string;
   invoice_number_prefix?: string;
   invoice_number_digits?: number;
@@ -253,6 +258,8 @@ export interface UpdateEEGRequest {
   // Gap alert
   gap_alert_enabled?: boolean;
   gap_alert_threshold_days?: number;
+  // Onboarding reminders
+  onboarding_reminder_enabled?: boolean;
   // Energy imbalance warning
   energy_imbalance_threshold_promille?: number;
   // Member portal
@@ -343,6 +350,8 @@ export interface Member {
   mitglieds_nr?: string;
   // Freely editable customer account number, independent of mitglieds_nr; "" = not assigned yet
   kundenkonto?: string;
+  // "Mitglieder werben Mitglieder" code (only present when the feature is enabled for the EEG)
+  referral_code?: string;
   iban?: string;
   strasse?: string;
   plz?: string;
@@ -526,6 +535,95 @@ export async function createEEG(
   return apiFetch<EEG>("/eegs", token, {
     method: "POST",
     body: JSON.stringify(data),
+  });
+}
+
+// Grußformel der Portal-Mails (eegs.mail_signature); "" = default_signature.
+export interface MailSettings {
+  signature: string;
+  default_signature: string;
+}
+
+export async function getMailSettings(token: string, eegId: string): Promise<MailSettings> {
+  return apiFetch<MailSettings>(`/eegs/${eegId}/mail-settings`, token);
+}
+
+export async function updateMailSettings(token: string, eegId: string, signature: string): Promise<MailSettings> {
+  return apiFetch<MailSettings>(`/eegs/${eegId}/mail-settings`, token, {
+    method: "PUT",
+    body: JSON.stringify({ signature }),
+  });
+}
+
+// ECType/ShareType gegenüber dem Netzbetreiber (eegs.eda_share_type); "" = automatisch.
+export interface EdaShareTypeSettings {
+  share_type: string;
+  effective: string;
+  selectable: string[];
+}
+
+export async function getEdaShareType(token: string, eegId: string): Promise<EdaShareTypeSettings> {
+  return apiFetch<EdaShareTypeSettings>(`/eegs/${eegId}/eda-share-type`, token);
+}
+
+export async function updateEdaShareType(token: string, eegId: string, shareType: string): Promise<EdaShareTypeSettings> {
+  return apiFetch<EdaShareTypeSettings>(`/eegs/${eegId}/eda-share-type`, token, {
+    method: "PUT",
+    body: JSON.stringify({ share_type: shareType }),
+  });
+}
+
+// Now-Cast-Stammdaten: Wetterstandort der EEG (Gemeindeebene, zwei Nachkommastellen)
+// und Anlagendaten je Erzeugungszählpunkt (kWp, Speicher). null = nicht gesetzt.
+export interface KapazitaetTag {
+  tag: string;
+  pv_kwp: number;
+  pv_zaehlpunkte: number;
+  ohne_kwp: number;
+  speicher: number;
+  speicher_kwh: number;
+}
+
+export interface NowcastStammdaten {
+  wetter_lat: number | null;
+  wetter_lon: number | null;
+  heute: KapazitaetTag;
+}
+
+export async function getNowcastStammdaten(token: string, eegId: string): Promise<NowcastStammdaten> {
+  return apiFetch<NowcastStammdaten>(`/eegs/${eegId}/nowcast/stammdaten`, token);
+}
+
+export async function updateNowcastStandort(
+  token: string,
+  eegId: string,
+  lat: number | null,
+  lon: number | null,
+): Promise<NowcastStammdaten> {
+  return apiFetch<NowcastStammdaten>(`/eegs/${eegId}/nowcast/standort`, token, {
+    method: "PUT",
+    body: JSON.stringify({ wetter_lat: lat, wetter_lon: lon }),
+  });
+}
+
+export interface MeterPointAnlage {
+  pv_kwp: number | null;
+  speicher_kwh: number | null;
+}
+
+export async function getMeterPointAnlage(token: string, eegId: string, meterPointId: string): Promise<MeterPointAnlage> {
+  return apiFetch<MeterPointAnlage>(`/eegs/${eegId}/meter-points/${meterPointId}/anlage`, token);
+}
+
+export async function updateMeterPointAnlage(
+  token: string,
+  eegId: string,
+  meterPointId: string,
+  anlage: MeterPointAnlage,
+): Promise<MeterPointAnlage> {
+  return apiFetch<MeterPointAnlage>(`/eegs/${eegId}/meter-points/${meterPointId}/anlage`, token, {
+    method: "PUT",
+    body: JSON.stringify(anlage),
   });
 }
 
@@ -1034,6 +1132,7 @@ export async function updateInvoiceStatus(
 
 export interface SendAllResult {
   sent: number;
+  queued?: number;
   skipped: number;
   failed: number;
   errors?: string[];
@@ -1503,6 +1602,8 @@ export interface OnboardingRequest {
   converted_member_id?: string;
   created_at: string;
   updated_at: string;
+  referred_by_name?: string;
+  referred_by_code?: string;
 }
 
 export async function listOnboardingRequests(
@@ -1536,5 +1637,17 @@ export async function setTariffEntries(
   return apiFetch<{ saved: number }>(`/eegs/${eegId}/tariffs/${scheduleId}/entries`, token, {
     method: "PUT",
     body: JSON.stringify(entries),
+  });
+}
+
+// Lastspitze: per-EEG switch for the member-portal tab (eegs.load_peak_portal_enabled).
+export async function getLoadPeakSettings(token: string, eegId: string): Promise<{ enabled: boolean }> {
+  return apiFetch<{ enabled: boolean }>(`/eegs/${eegId}/load-peaks/settings`, token);
+}
+
+export async function updateLoadPeakSettings(token: string, eegId: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  return apiFetch<{ enabled: boolean }>(`/eegs/${eegId}/load-peaks/settings`, token, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
   });
 }

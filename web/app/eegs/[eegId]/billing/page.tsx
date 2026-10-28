@@ -489,7 +489,7 @@ export default async function BillingPage({ params, searchParams }: Props) {
     let successMsg = "";
     try {
       const result = await sendAllInvoicesByRun(session.accessToken!, eegId, runId);
-      successMsg = `${result.sent} versendet, ${result.skipped} übersprungen (keine E-Mail/PDF), ${result.failed} fehlgeschlagen.`;
+      successMsg = `${result.sent} versendet${result.queued ? `, ${result.queued} wegen eines Versandlimits in der Warteschlange (werden automatisch später erneut versucht)` : ""}, ${result.skipped} übersprungen (keine E-Mail/PDF), ${result.failed} fehlgeschlagen.`;
     } catch (err: unknown) {
       errorMsg = (err as { message?: string }).message || "Versenden fehlgeschlagen.";
     }

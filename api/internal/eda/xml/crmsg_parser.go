@@ -151,12 +151,33 @@ func parseCRDateTime(s string) (time.Time, error) {
 		"2006-01-02T15:04:05",
 		"2006-01-02T15:04:05Z0700",
 		"2006-01-02",
+		// xs:date mit Zeitzonenangabe, wie sie die Wiener Netze (AT001000) in
+		// ECMPList-Nachrichten senden: "2026-08-10+02:00". Andere Netzbetreiber
+		// (z. B. AT002000) schicken dasselbe Feld ohne Offset.
+		"2006-01-02Z07:00",
+		"2006-01-02Z0700",
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t, nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("cannot parse datetime %q", s)
+}
+
+// parseCRDateOnly parst ein reines Datumsfeld (xs:date, mit oder ohne Zeitzone) und
+// liefert Mitternacht UTC des angegebenen Kalendertags.
+//
+// Die Normalisierung ist notwendig, weil ein blosses t.UTC() aus "2026-08-10+02:00"
+// den 2026-08-09T22:00Z macht. Die Repository-Schicht schneidet anschliessend auf den
+// Tag ab (date.UTC().Truncate(24h)) und speichert damit den 09.08. statt des 10.08. —
+// ein stiller Ein-Tages-Fehler auf jedem Aktivierungsdatum.
+func parseCRDateOnly(s string) (time.Time, error) {
+	t, err := parseCRDateTime(s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), nil
 }
 
 // ── XML unmarshal structs ──────────────────────────────────────────────────

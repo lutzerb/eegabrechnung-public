@@ -3,12 +3,17 @@
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { eegDisplayName } from "@/lib/eeg-display-name";
+import { buildPortalChartData, chartDecimals } from "@/lib/portal-energy-chart";
 import PortalEEGSwitcher from "./PortalEEGSwitcher";
 
 const PortalEnergyChart = dynamic(() => import("./PortalEnergyChart"), { ssr: false });
 const PortalCommunityStats = dynamic(() => import("./PortalCommunityStats"), { ssr: false });
+const PortalOpenBalance = dynamic(() => import("./PortalOpenBalance"), { ssr: false });
 
 const MONTHS = ["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"];
+
+// Tab „Lastspitze“ (nur, wenn die EEG ihn zeigt und das Mitglied einen Verbrauchs-Zählpunkt hat).
+const PortalLoadPeak = dynamic(() => import("./PortalLoadPeak"), { ssr: false });
 
 function fmtKwh(v: number) {
   if (v >= 100000) return new Intl.NumberFormat("de-AT", { maximumFractionDigits: 1 }).format(v / 1000) + " MWh";
@@ -110,6 +115,7 @@ interface MeterPoint {
 }
 
 interface ReferralInfo {
+  enabled?: boolean;
   code: string;
   share_url: string;
   bonus_eur: number;
@@ -125,11 +131,15 @@ interface Props {
   showCommunityStats: boolean;
   hasPassword: boolean;
   referral: ReferralInfo | null;
+  // eegs.load_peak_portal_enabled — shows the "Lastspitze" tab. Default off.
+  loadPeaksEnabled?: boolean;
 }
 
-export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral }: Props) {
-  const [activeTab, setActiveTab] = useState<"energy" | "community" | "invoices" | "downloads" | "zaehlpunkte" | "werben" | "profil">("energy");
+export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral, loadPeaksEnabled = false }: Props) {
+  const [activeTab, setActiveTab] = useState<"energy" | "community" | "lastspitze" | "invoices" | "downloads" | "zaehlpunkte" | "werben" | "profil">("energy");
+  const showLoadPeak = loadPeaksEnabled && meterPoints.some(mp => mp.direction === "CONSUMPTION");
   const [linkCopied, setLinkCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [currentIban, setCurrentIban] = useState(member.iban || "");
   const [editingIban, setEditingIban] = useState(false);
   const [newIban, setNewIban] = useState("");
@@ -167,6 +177,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
   const [energyRows, setEnergyRows] = useState<PortalEnergyRow[]>([]);
   const [energyLoading, setEnergyLoading] = useState(true);
   const [energyError, setEnergyError] = useState<string | null>(null);
+  const [includeL3, setIncludeL3] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -197,7 +208,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
       granularity = "15min";
     }
 
-    fetch(`/api/portal/energy?from=${from}&to=${to}&granularity=${granularity}`)
+    fetch(`/api/portal/energy?from=${from}&to=${to}&granularity=${granularity}${includeL3 ? "&include_l3=true" : ""}`)
       .then(r => r.json())
       .then(data => {
         if (!cancelled) {
@@ -213,7 +224,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
       });
 
     return () => { cancelled = true; };
-  }, [periodMode, navYear, navMonth, navDay]);
+  }, [periodMode, navYear, navMonth, navDay, includeL3]);
 
   function navPrev() {
     if (periodMode === "month") {
@@ -249,13 +260,8 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
   const memberName = [member.name1, member.name2].filter(Boolean).join(" ");
   const hasGeneration = energyRows.some(r => r.wh_total_generation > 0);
 
-  const chartData = energyRows.map(row => ({
-    label: chartLabel(row.period, periodMode),
-    "Bezug EEG":       Math.round(row.wh_community),
-    ...(showFullEnergy ? { "Restbezug": Math.round(Math.max(0, row.wh_total_consumption - row.wh_community)) } : {}),
-    "Einspeisung EEG": Math.round(row.wh_community_gen),
-    ...(showFullEnergy ? { "Resteinspeisung": Math.round(Math.max(0, row.wh_total_generation - row.wh_community_gen)) } : {}),
-  }));
+  // Fork (Patch 0062): ungerundete Werte an die Grafik, gerundet wird nur in der Anzeige.
+  const chartData = buildPortalChartData(energyRows, showFullEnergy, (p) => chartLabel(p, periodMode));
 
   async function downloadPDF(invoiceId: string) {
     const res = await fetch(`/api/portal/invoices/${invoiceId}/pdf`);
@@ -464,6 +470,16 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
               Gemeinschaft
             </button>
           )}
+          {showLoadPeak && (
+            <button
+              onClick={() => setActiveTab("lastspitze")}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === "lastspitze" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Lastspitze
+            </button>
+          )}
           <button
             onClick={() => setActiveTab("invoices")}
             className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
@@ -488,14 +504,14 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
           >
             Zählpunkte
           </button>
-          <button
+          {referral?.enabled !== false && (<button
             onClick={() => setActiveTab("werben")}
             className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
               activeTab === "werben" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
             }`}
           >
             Mitglieder werben
-          </button>
+          </button>)}
           <button
             onClick={() => setActiveTab("profil")}
             className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
@@ -598,6 +614,15 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                 </div>
               )}
             </div>
+            <label className="flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeL3}
+                onChange={(e) => setIncludeL3(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-slate-600 focus:ring-slate-400"
+              />
+              Fehlerhafte Messwerte (Qualität L3) einbeziehen
+            </label>
 
             {energyLoading ? (
               <div className="bg-white rounded-xl border border-slate-200 px-6 py-16 text-center">
@@ -615,7 +640,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
               <>
                 {/* Chart */}
                 <div className="bg-white rounded-xl border border-slate-200 p-6">
-                  <PortalEnergyChart data={chartData} hasGeneration={hasGeneration} showFullEnergy={showFullEnergy} />
+                  <PortalEnergyChart data={chartData} hasGeneration={hasGeneration} showFullEnergy={showFullEnergy} decimals={chartDecimals(periodMode)} />
                 </div>
 
                 {/* Table */}
@@ -670,9 +695,13 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
           </div>
         )}
 
+        {/* Lastspitze Tab */}
+        {activeTab === "lastspitze" && showLoadPeak && <PortalLoadPeak />}
+
         {/* Invoices Tab */}
         {activeTab === "invoices" && (
           <div className="space-y-3">
+            <PortalOpenBalance />
             {invoices.length === 0 ? (
               <div className="bg-white rounded-xl border border-slate-200 px-6 py-16 text-center">
                 <p className="text-slate-500">Noch keine Rechnungen vorhanden.</p>
@@ -832,16 +861,36 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
 
         {/* Profil Tab */}
         {/* Werben Tab */}
-        {activeTab === "werben" && (
+        {activeTab === "werben" && referral?.enabled !== false && (
           <div className="space-y-4">
             <div className="bg-white rounded-xl border border-slate-200 p-5">
               <p className="font-medium text-slate-900 text-sm mb-1">Mitglieder werben Mitglieder</p>
               {referral ? (
                 <>
                   <p className="text-xs text-slate-500 mb-4">
-                    Teilen Sie Ihren persönlichen Einladungslink. Wenn ein neues Mitglied darüber
-                    beitritt, kann Ihnen eine Prämie von {fmtEur(referral.bonus_eur)} gutgeschrieben
-                    werden — die Vergabe erfolgt manuell durch die Verwaltung.
+                    Geben Sie Ihren persönlichen Empfehlungscode weiter. Wenn ein neues Mitglied damit
+                    beitritt, kann Ihnen eine Prämie von {fmtEur(referral.bonus_eur)} gutgeschrieben werden.
+                  </p>
+                  <p className="text-xs font-medium text-slate-700 mb-1">Ihr persönlicher Empfehlungscode</p>
+                  <div className="flex items-center gap-2 mb-4">
+                    <span className="flex-1 px-3 py-2 border border-slate-300 rounded-md text-lg font-mono tracking-widest text-slate-900 bg-slate-50">
+                      {referral.code.length === 8 ? `${referral.code.slice(0, 4)}-${referral.code.slice(4)}` : referral.code}
+                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(referral.code).then(() => {
+                          setCodeCopied(true);
+                          setTimeout(() => setCodeCopied(false), 2000);
+                        });
+                      }}
+                      className="px-3 py-2 bg-blue-600 text-white text-xs font-medium rounded-md hover:bg-blue-700 transition-colors flex-shrink-0"
+                    >
+                      {codeCopied ? "Kopiert!" : "Code kopieren"}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500 mb-4">
+                    Neue Mitglieder können diesen Code beim Beitritt im Feld &bdquo;Empfehlungscode&ldquo; eingeben —
+                    oder Sie teilen direkt den Einladungslink:
                   </p>
                   <div className="flex items-center gap-2">
                     <input
@@ -862,6 +911,15 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                     >
                       {linkCopied ? "Kopiert!" : "Link kopieren"}
                     </button>
+                  </div>
+                  <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-600 space-y-1">
+                    <p className="font-medium text-slate-700">Gut zu wissen</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      <li>Die Prämie wird nicht automatisch vergeben, sondern von der Verwaltung manuell gutgeschrieben.</li>
+                      <li>Voraussetzung ist, dass das neue Mitglied beim Netzbetreiber freigeschaltet und aktiv ist.</li>
+                      <li>Die Gutschrift erscheint als Abzug am Ende Ihrer nächsten Rechnung, nach der Vergabe.</li>
+                      <li>Der Code muss beim Beitritt angegeben werden.</li>
+                    </ul>
                   </div>
                 </>
               ) : (

@@ -32,7 +32,8 @@ type EligibleReferral struct {
 	JoinedAt         *string   `json:"joined_at,omitempty"`
 }
 
-// ListEligible returns members referred by another member within this EEG that
+// ListEligible returns ACTIVE members (Netzbetreiber has confirmed the Zählpunkt
+// registration — guards against fake sign-ups) referred by another member within this EEG that
 // don't have a member_referral_bonuses row yet — candidates for the admin's
 // manual "Prämie gutschreiben" action.
 func (r *ReferralBonusRepository) ListEligible(ctx context.Context, eegID uuid.UUID) ([]EligibleReferral, error) {

@@ -48,8 +48,12 @@ type Service struct {
 	meterPointRepo    *repository.MeterPointRepository
 	extraMeterRepo    *repository.ExtraMeterRepository
 	referralBonusRepo *repository.ReferralBonusRepository
+	outboxRepo        *repository.EmailOutboxRepository // optional; nil = no deferred retry
 	cfg               Config
 }
+
+// SetOutbox enables deferred retry of invoice mails after temporary SMTP errors.
+func (s *Service) SetOutbox(r *repository.EmailOutboxRepository) { s.outboxRepo = r }
 
 func NewService(
 	db *pgxpool.Pool,
@@ -314,6 +318,7 @@ func (s *Service) chartHistory(ctx context.Context, memberID uuid.UUID, from, to
 // SendAllResult holds the outcome of a bulk email send.
 type SendAllResult struct {
 	Sent    int      `json:"sent"`
+	Queued  int      `json:"queued"`  // temporary SMTP error (e.g. provider limit) — retried automatically later
 	Skipped int      `json:"skipped"` // no email address or no PDF
 	Failed  int      `json:"failed"`
 	Errors  []string `json:"errors,omitempty"`
@@ -338,6 +343,15 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 	}
 
 	result := &SendAllResult{}
+
+	// Invoices already waiting in the outbox must not be queued/sent a second time.
+	queuedInv := map[uuid.UUID]bool{}
+	if s.outboxRepo != nil {
+		if m, err := s.outboxRepo.PendingInvoiceIDs(ctx, eegID); err == nil {
+			queuedInv = m
+		}
+	}
+	deferAll := false // set after the first temporary error: queue the rest without hammering the server
 
 	smtpCfg := invoice.SMTPConfig{
 		Host:     eeg.SMTPHost,
@@ -364,6 +378,10 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 		}
 		if inv.PdfPath == "" {
 			result.Skipped++
+			continue
+		}
+		if queuedInv[inv.ID] {
+			result.Queued++
 			continue
 		}
 
@@ -402,9 +420,38 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 			InvoiceID: &invID,
 		}
 
+		// queue defers the message to the outbox (retried automatically with backoff).
+		queue := func(cause string) bool {
+			if s.outboxRepo == nil {
+				return false
+			}
+			qerr := s.outboxRepo.Enqueue(ctx, repository.OutboxItem{
+				EegID: eeg.ID, EmailType: "invoice", ToAddress: member.Email, Subject: subject,
+				MemberID: &memID, InvoiceID: &invID, Msg: msgBytes,
+			}, cause, time.Now().Add(repository.Backoff(1)))
+			if qerr != nil {
+				slog.Warn("failed to queue invoice mail", "invoice_id", inv.ID, "error", qerr)
+				return false
+			}
+			result.Queued++
+			return true
+		}
+
+		if deferAll {
+			if queue("") {
+				continue
+			}
+		}
+
 		if bulkSender == nil {
 			bulkSender, err = invoice.NewBulkSender(smtpCfg)
 			if err != nil {
+				if invoice.IsRetryableSendError(err) {
+					deferAll = true
+					if queue(err.Error()) {
+						continue
+					}
+				}
 				result.Failed++
 				result.Errors = append(result.Errors, fmt.Sprintf("invoice %s (%s): smtp connect: %v", inv.ID, member.Email, err))
 				slog.Warn("failed to open smtp connection", "invoice_id", inv.ID, "email", member.Email, "error", err)
@@ -416,6 +463,10 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 		}
 
 		if bulkSender.Dead() {
+			deferAll = true
+			if queue("smtp connection unavailable") {
+				continue
+			}
 			result.Failed++
 			result.Errors = append(result.Errors, fmt.Sprintf("invoice %s (%s): smtp connection unavailable", inv.ID, member.Email))
 			entry.Status = "failed"
@@ -425,6 +476,13 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 		}
 
 		if err := bulkSender.Send(member.Email, msgBytes); err != nil {
+			if invoice.IsRetryableSendError(err) {
+				deferAll = true
+				if queue(err.Error()) {
+					slog.Warn("invoice mail queued after temporary error", "invoice_id", inv.ID, "email", member.Email, "error", err)
+					continue
+				}
+			}
 			result.Failed++
 			result.Errors = append(result.Errors, fmt.Sprintf("invoice %s (%s): %v", inv.ID, member.Email, err))
 			slog.Warn("failed to send invoice", "invoice_id", inv.ID, "email", member.Email, "error", err)
@@ -459,6 +517,10 @@ type RunOptions struct {
 	// Preview: if true, compute amounts and generate PDFs but do not persist
 	// any billing_run or invoice records — nothing is locked or committed.
 	Preview bool
+	// SkipPDF: only together with Preview — compute the amounts
+	// but skip chart history and PDF rendering. Used by the member portal's
+	// "bisher offener Betrag", which needs the figures only.
+	SkipPDF bool
 }
 
 // OverlapError is returned when the requested period overlaps an existing billing run.
@@ -1165,6 +1227,12 @@ func (s *Service) RunBilling(ctx context.Context, eegID uuid.UUID, opts RunOptio
 				"invoice_id", inv.ID,
 				"error", memberErr,
 			)
+			invoices = append(invoices, *inv)
+			continue
+		}
+
+		// Amounts only — no chart history, no PDF.
+		if opts.Preview && opts.SkipPDF {
 			invoices = append(invoices, *inv)
 			continue
 		}

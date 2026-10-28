@@ -1,3 +1,15 @@
+// Lokales Datum als "YYYY-MM-DD" — Vergleichsbasis für "liegt in der Zukunft".
+function heuteIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// "YYYY-MM-DD…" → "TT.MM.JJJJ" (reiner Stringumbau, keine Zeitzonenrechnung).
+function tagLabel(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}.${m}.${y}`;
+}
+
 // Derived status badge for meter points.
 // Priority order matters: an ongoing EDA process overrides both registriert_seit and
 // abgemeldet_am — e.g. a re-registration in flight for a previously deregistered
@@ -42,6 +54,16 @@ export function deriveBadge({
   // abgemeldet_am is still set while a re-registration is pending confirmation).
   if (abmeldungStatus && laufend.includes(abmeldungStatus))
     return { label: "Abmeldung läuft", cls: "bg-orange-100 text-orange-700" };
+  // Zustimmung liegt vor, die Teilnahme beginnt aber erst später: Der Netzbetreiber
+  // schickt die Abschlussnachricht erst am Starttag, bis dahin bleibt der Prozess auf
+  // first_confirmed. "Anmeldung läuft" liest sich dann wie ein offener Punkt, obwohl
+  // weder Mitglied noch EEG etwas zu tun haben — deshalb das Startdatum statt dessen.
+  if (
+    anmeldungStatus === "first_confirmed" &&
+    registriertSeit &&
+    registriertSeit.slice(0, 10) > heuteIso()
+  )
+    return { label: `Teilnahme ab ${tagLabel(registriertSeit)}`, cls: "bg-blue-100 text-blue-700" };
   if (anmeldungStatus && laufend.includes(anmeldungStatus))
     return { label: "Anmeldung läuft", cls: "bg-yellow-100 text-yellow-700" };
   if (abgemeldetAm)

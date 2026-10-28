@@ -31,6 +31,16 @@ interface DataGapInfo {
   details: GapDetail[];
 }
 
+// Rohmesswerte je Mitglied (GET /energy/members) — Basis für die EEG-Deckung.
+// consumption_kwh = Bezug EEG (wh_self), consumption_total_kwh = Gesamtverbrauch (wh_total).
+interface MemberEnergyRow {
+  member_id: string;
+  consumption_kwh: number;
+  consumption_total_kwh: number;
+}
+
+type MemberCoverage = { eegKwh: number; totalKwh: number };
+
 interface ImbalanceWarningInfo {
   consumption_kwh: number;
   generation_kwh: number;
@@ -105,11 +115,40 @@ export default function BillingRunForm({ eegId, members }: BillingRunFormProps) 
   const [imbalanceWarning, setImbalanceWarning] = useState<ImbalanceWarningInfo | null>(null);
   const [extraMeterWarnings, setExtraMeterWarnings] = useState<string[]>([]);
   const [previewResult, setPreviewResult] = useState<{ invoices: { member_id: string; total_amount: number; generation_vat_pct?: number; generation_vat_amount?: number; consumption_kwh: number; generation_kwh: number }[]; count: number } | null>(null);
+  // EEG-Deckung je Mitglied; null = noch nicht geladen.
+  const [coverage, setCoverage] = useState<Map<string, MemberCoverage> | null>(null);
+  const [coverageError, setCoverageError] = useState(false);
 
   const toggleMember = (id: string) => {
     setSelectedMemberIds((prev) =>
       prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]
     );
+  };
+
+  // EEG-Deckung = Bezug EEG / Gesamtverbrauch. Die Vorschau-Antwort der Abrechnung
+  // liefert nur den Bezug EEG; der Gesamtverbrauch kommt aus den Rohmesswerten.
+  // Fehlschlag ist nicht fatal: die Spalte zeigt dann "—".
+  const loadCoverage = async (from: string, to: string) => {
+    if (!session?.accessToken) return;
+    try {
+      const res = await fetch(
+        `/api/eegs/${eegId}/energy/members?from=${from}&to=${to}`,
+        { headers: { Authorization: `Bearer ${session.accessToken}` } }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rows: unknown = await res.json();
+      if (!Array.isArray(rows)) throw new Error("unerwartetes Antwortformat");
+      const map = new Map<string, MemberCoverage>();
+      for (const row of rows as MemberEnergyRow[]) {
+        map.set(row.member_id, {
+          eegKwh: row.consumption_kwh ?? 0,
+          totalKwh: row.consumption_total_kwh ?? 0,
+        });
+      }
+      setCoverage(map);
+    } catch {
+      setCoverageError(true);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent, forceOverride?: boolean, preview = false) => {
@@ -124,6 +163,8 @@ export default function BillingRunForm({ eegId, members }: BillingRunFormProps) 
     setPreviewResult(null);
     setImbalanceWarning(null);
     setExtraMeterWarnings([]);
+    setCoverage(null);
+    setCoverageError(false);
 
     try {
       const body: Record<string, unknown> = {
@@ -174,6 +215,7 @@ export default function BillingRunForm({ eegId, members }: BillingRunFormProps) 
       const data = await res.json();
       if (preview) {
         setPreviewResult({ invoices: data.invoices || [], count: data.invoices_created || 0 });
+        void loadCoverage(periodStart, periodEnd);
       } else {
         setSuccess(data.billing_run ?? data);
         if (data.imbalance_warning) setImbalanceWarning(data.imbalance_warning);
@@ -244,6 +286,65 @@ export default function BillingRunForm({ eegId, members }: BillingRunFormProps) 
       ).sort(([a], [b]) => a.localeCompare(b, "de-AT"))
     : [];
 
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  // Energierichtung eines Zählpunkts einordnen (gleiche Logik wie Mitglieder-Tabelle).
+  const dirIsConsumption = (d: string) =>
+    !!d && (d.toLowerCase().includes("consume") || d.toLowerCase() === "bezug" || d === "CONSUMPTION");
+  const dirIsGeneration = (d: string) =>
+    !!d && (d.toLowerCase().includes("produc") || d.toLowerCase() === "einspeisung" || d === "GENERATION");
+
+  // Typ aus den Zählpunkt-Richtungen ableiten: Bezug + Einspeisung = Prosumer.
+  const memberTyp = (m?: Member): string => {
+    const mps = m?.meter_points ?? [];
+    if (mps.length === 0) return "—";
+    const hasC = mps.some((mp) => dirIsConsumption(mp.direction));
+    const hasG = mps.some((mp) => dirIsGeneration(mp.direction));
+    if (hasC && hasG) return "Prosumer";
+    if (hasG) return "Einspeiser";
+    return "Verbraucher";
+  };
+
+  // Straßenname ohne Hausnummer und ohne Ort/PLZ: alles ab dem ersten " <Ziffer>" abschneiden.
+  const streetName = (strasse?: string): string =>
+    (strasse ?? "").replace(/\s+\d.*$/, "").trim();
+
+  const memberZaehlpunkte = (m?: Member): string[] =>
+    (m?.meter_points ?? []).map((mp) => mp.meter_id).filter(Boolean);
+
+  // Zahl mit Komma-Dezimaltrenner, damit Excel (de) sie beim Einfuegen als Zahl erkennt
+  // (statt z. B. "11.25" als Datum zu interpretieren).
+  const num2 = (v: number): string => (v ?? 0).toFixed(2).replace(".", ",");
+  // Prozentwert mit einer Nachkommastelle, ebenfalls mit Komma-Dezimaltrenner.
+  const num1 = (v: number): string => (v ?? 0).toFixed(1).replace(".", ",");
+
+  // EEG-Deckung eines Mitglieds in Prozent; null = unbekannt oder kein Verbrauch.
+  const deckungPct = (memberId: string): number | null => {
+    const c = coverage?.get(memberId);
+    if (!c || c.totalKwh <= 0) return null;
+    return (c.eegKwh / c.totalKwh) * 100;
+  };
+
+  // Gesamtdeckung ueber die in der Vorschau enthaltenen Mitglieder
+  // (Summe Bezug EEG / Summe Gesamtverbrauch, nicht Mittelwert der Einzelquoten).
+  const gesamtDeckungPct = (memberIds: string[]): number | null => {
+    if (!coverage) return null;
+    let eeg = 0;
+    let total = 0;
+    for (const id of memberIds) {
+      const c = coverage.get(id);
+      if (!c) continue;
+      eeg += c.eegKwh;
+      total += c.totalKwh;
+    }
+    return total > 0 ? (eeg / total) * 100 : null;
+  };
+
+  // Mitgliedsnummer (fuer Sortierung).
+  const memberNr = (id: string): string => {
+    const m = memberById.get(id);
+    return m?.member_number || m?.mitglieds_nr || "";
+  };
+
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-6">
       <div className="flex items-start gap-4 mb-5">
@@ -307,40 +408,86 @@ export default function BillingRunForm({ eegId, members }: BillingRunFormProps) 
       {previewResult && (
         <div className="mb-5 p-4 bg-blue-50 border border-blue-200 rounded-lg">
           <p className="font-medium text-blue-800 mb-2">Vorschau ({previewResult.count} Rechnungen — nicht gespeichert)</p>
+          <div className="overflow-x-auto">
           <table className="w-full text-xs text-blue-900">
             <thead>
               <tr className="border-b border-blue-200">
-                <th className="text-left py-1">Mitglied</th>
-                <th className="text-right py-1">Bezug kWh</th>
-                <th className="text-right py-1">Einspeisung kWh</th>
-                <th className="text-right py-1">Betrag</th>
+                <th className="text-left py-1 pr-3">MitgliedsNr</th>
+                <th className="text-left py-1 pr-3">Typ</th>
+                <th className="text-left py-1 pr-3">Zählpunkt(e)</th>
+                <th className="text-left py-1 pr-3">Name &amp; Adresse</th>
+                <th className="text-right py-1 pl-3">Bezug kWh</th>
+                <th className="text-right py-1 pl-3">Einspeisung kWh</th>
+                <th className="text-right py-1 pl-3">Betrag (€)</th>
+                <th className="text-right py-1 pl-3" title="Bezug EEG / Gesamtverbrauch im Abrechnungszeitraum">EEG-Deckung (%)</th>
+                <th className="text-left py-1 pl-3">E-Mail</th>
               </tr>
             </thead>
             <tbody>
-              {previewResult.invoices.map((inv, i) => (
-                <tr key={i} className="border-b border-blue-100">
-                  <td className="py-1">{memberMap.get(inv.member_id) ?? inv.member_id.slice(0, 8)}</td>
-                  <td className="py-1 text-right">{inv.consumption_kwh?.toFixed(2)}</td>
-                  <td className="py-1 text-right">{inv.generation_kwh?.toFixed(2)}</td>
-                  <td className="py-1 text-right font-medium">{previewZahlBetrag(inv).toFixed(2)} €</td>
-                </tr>
-              ))}
+              {[...previewResult.invoices]
+                .sort((a, b) => memberNr(a.member_id).localeCompare(memberNr(b.member_id), undefined, { numeric: true }))
+                .map((inv, i) => {
+                const m = memberById.get(inv.member_id);
+                const zps = memberZaehlpunkte(m);
+                const strasse = streetName(m?.strasse);
+                const cov = coverage?.get(inv.member_id);
+                const pct = deckungPct(inv.member_id);
+                return (
+                  <tr key={i} className="border-b border-blue-100 align-top">
+                    <td className="py-1 pr-3 font-mono">{m?.member_number || m?.mitglieds_nr || "—"}</td>
+                    <td className="py-1 pr-3">{memberTyp(m)}</td>
+                    <td className="py-1 pr-3 font-mono">
+                      {zps.length > 0 ? zps.join(", ") : "—"}
+                    </td>
+                    <td className="py-1 pr-3">
+                      <span className="font-medium">{memberMap.get(inv.member_id) ?? inv.member_id.slice(0, 8)}</span>
+                      {strasse && <span className="text-blue-700/70"> · {strasse}</span>}
+                    </td>
+                    <td className="py-1 pl-3 text-right">{num2(inv.consumption_kwh ?? 0)}</td>
+                    <td className="py-1 pl-3 text-right">{num2(inv.generation_kwh ?? 0)}</td>
+                    <td className="py-1 pl-3 text-right font-medium">{num2(previewZahlBetrag(inv))}</td>
+                    <td
+                      className="py-1 pl-3 text-right"
+                      title={cov ? `${num2(cov.eegKwh)} von ${num2(cov.totalKwh)} kWh Gesamtverbrauch` : undefined}
+                    >
+                      {pct != null ? num1(pct) : "—"}
+                    </td>
+                    <td className="py-1 pl-3 break-all">{m?.email?.trim() || "—"}</td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className="border-t border-blue-300 font-semibold">
-                <td className="py-1">Gesamt</td>
-                <td className="py-1 text-right">
-                  {previewResult.invoices.reduce((s, inv) => s + (inv.consumption_kwh ?? 0), 0).toFixed(2)}
+                <td className="py-1" colSpan={4}>Gesamt</td>
+                <td className="py-1 pl-3 text-right">
+                  {num2(previewResult.invoices.reduce((s, inv) => s + (inv.consumption_kwh ?? 0), 0))}
                 </td>
-                <td className="py-1 text-right">
-                  {previewResult.invoices.reduce((s, inv) => s + (inv.generation_kwh ?? 0), 0).toFixed(2)}
+                <td className="py-1 pl-3 text-right">
+                  {num2(previewResult.invoices.reduce((s, inv) => s + (inv.generation_kwh ?? 0), 0))}
                 </td>
-                <td className="py-1 text-right">
-                  {previewResult.invoices.reduce((s, inv) => s + previewZahlBetrag(inv), 0).toFixed(2)} €
+                <td className="py-1 pl-3 text-right">
+                  {num2(previewResult.invoices.reduce((s, inv) => s + previewZahlBetrag(inv), 0))}
                 </td>
+                <td className="py-1 pl-3 text-right">
+                  {(() => {
+                    const g = gesamtDeckungPct(previewResult.invoices.map((inv) => inv.member_id));
+                    return g != null ? num1(g) : "—";
+                  })()}
+                </td>
+                <td className="py-1 pl-3" />
               </tr>
             </tfoot>
           </table>
+          </div>
+          {!coverage && !coverageError && (
+            <p className="text-xs text-blue-600 mt-2">EEG-Deckung wird geladen …</p>
+          )}
+          {coverageError && (
+            <p className="text-xs text-amber-700 mt-2">
+              EEG-Deckung konnte nicht geladen werden — die Spalte bleibt leer. Die übrigen Werte sind davon nicht betroffen.
+            </p>
+          )}
           <p className="text-xs text-blue-600 mt-2">Klicken Sie auf &quot;Abrechnung starten&quot; um fortzufahren.</p>
         </div>
       )}

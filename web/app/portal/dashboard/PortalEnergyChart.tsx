@@ -4,6 +4,8 @@ import { useState, useRef, useCallback } from "react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
 } from "recharts";
+import { fmtChartTooltip } from "@/lib/portal-energy-chart";
+import { fmtAxisKwh } from "@/lib/chart-format";
 
 function useContainerWidth() {
   const [width, setWidth] = useState(0);
@@ -35,6 +37,8 @@ interface Props {
   data: ChartRow[];
   hasGeneration: boolean;
   showFullEnergy: boolean;
+  // Nachkommastellen in Tooltip und Y-Achse (15-min-Ansicht 2, sonst 1).
+  decimals?: number;
 }
 
 const ALL_LEGEND_ITEMS = [
@@ -44,7 +48,7 @@ const ALL_LEGEND_ITEMS = [
   { label: "Resteinspeisung", color: "#6ee7b7", always: false, generation: true  },
 ];
 
-export default function PortalEnergyChart({ data, hasGeneration, showFullEnergy }: Props) {
+export default function PortalEnergyChart({ data, hasGeneration, showFullEnergy, decimals = 1 }: Props) {
   const [containerRef, width] = useContainerWidth();
   const legendItems = ALL_LEGEND_ITEMS.filter(item =>
     (item.always || showFullEnergy) && (!item.generation || hasGeneration)
@@ -66,9 +70,9 @@ export default function PortalEnergyChart({ data, hasGeneration, showFullEnergy 
             orientation="bottom" type="category" scale="auto" height={30} mirror={false}
             dataKey="label" tick={{ fontSize: 11 }} interval={xAxisInterval}
           />
-          <YAxis orientation="left" type="number" scale="auto" mirror={false} tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v} kWh`} width={75} />
+          <YAxis orientation="left" type="number" scale="auto" mirror={false} tick={{ fontSize: 11 }} tickFormatter={(v: number) => fmtAxisKwh(v, decimals)} width={75} />
           <Tooltip
-            formatter={(v: number, name: string) => [`${v.toLocaleString("de-AT")} kWh`, name]}
+            formatter={(v: number, name: string) => [fmtChartTooltip(v, decimals), name]}
             contentStyle={{ fontSize: 12 }}
           />
           <Bar dataKey="Bezug EEG" stackId="bezug" fill="#3b82f6" maxBarSize={40} minPointSize={0} isAnimationActive={false} radius={showFullEnergy ? [0,0,0,0] : [2,2,0,0]} />

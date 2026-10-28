@@ -35,6 +35,7 @@ import (
 	"github.com/lutzerb/eegabrechnung/internal/billing"
 	"github.com/lutzerb/eegabrechnung/internal/db"
 	"github.com/lutzerb/eegabrechnung/internal/handler"
+	"github.com/lutzerb/eegabrechnung/internal/mailqueue"
 	apimiddleware "github.com/lutzerb/eegabrechnung/internal/middleware"
 	"github.com/lutzerb/eegabrechnung/internal/repository"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
@@ -93,6 +94,7 @@ func main() {
 	tariffRepo := repository.NewTariffRepository(pool)
 	participationRepo := repository.NewParticipationRepository(pool)
 	emailLogRepo := repository.NewEmailLogRepository(pool)
+	emailOutboxRepo := repository.NewEmailOutboxRepository(pool)
 	orgRepo := repository.NewOrganizationRepository(pool)
 	extraMeterRepo := repository.NewExtraMeterRepository(pool)
 	referralBonusRepo := repository.NewReferralBonusRepository(pool)
@@ -103,6 +105,7 @@ func main() {
 	// Handlers
 	eegHandler := handler.NewEEGHandler(eegRepo, memberRepo, meterPointRepo, participationRepo, extraMeterRepo)
 	importHandler := handler.NewImportHandler(eegRepo, memberRepo, meterPointRepo, readingRepo)
+	billingSvc.SetOutbox(emailOutboxRepo)
 	billingHandler := handler.NewBillingHandler(billingSvc, invoiceRepo, billingRunRepo, memberRepo, eegRepo, emailLogRepo, referralBonusRepo)
 	memberHandler := handler.NewMemberHandler(memberRepo, meterPointRepo, eegRepo, edaProcessRepo, jobRepo, participationRepo)
 	meterPointHandler := handler.NewMeterPointHandler(meterPointRepo, memberRepo, eegRepo, edaProcessRepo, readingRepo, edaMessageRepo)
@@ -124,6 +127,7 @@ func main() {
 	searchHandler := handler.NewSearchHandler(memberRepo, meterPointRepo, invoiceRepo, eegRepo)
 
 	onboardingRepo := repository.NewOnboardingRepository(pool)
+	meterPointHandler.SetOnboardingRepo(onboardingRepo)
 	memberEmailRepo := repository.NewMemberEmailRepository(pool)
 	eegDocumentRepo := repository.NewEEGDocumentRepository(pool)
 
@@ -141,8 +145,10 @@ func main() {
 
 	portalRepo := repository.NewMemberPortalRepository(pool)
 	portalHandler := handler.NewMemberPortalHandler(portalRepo, memberRepo, meterPointRepo, participationRepo, readingRepo, invoiceRepo, eegRepo, orgRepo, edaProcessRepo, jobRepo, emailLogRepo, reportRepo)
+	portalHandler.SetBillingService(billingSvc)
 
 	memberEmailHandler := handler.NewMemberEmailHandler(memberEmailRepo, memberRepo, eegRepo, emailLogRepo)
+	memberEmailHandler.SetOutbox(emailOutboxRepo)
 	eegDocumentHandler := handler.NewEEGDocumentHandler(eegDocumentRepo, portalRepo, eegRepo)
 	referralHandler := handler.NewReferralHandler(referralBonusRepo, memberRepo, eegRepo)
 
@@ -166,9 +172,12 @@ func main() {
 		httpSwagger.URL("/swagger/doc.json"),
 	))
 
-	// Rate limiters for public endpoints
+	// Rate limiters for public endpoints. Behind a proxy that overwrites X-Real-IP (e.g.
+	// ingress-nginx) set TRUST_PROXY_IP_HEADERS=true, else all callers share one bucket.
+	apimiddleware.SetTrustProxyIPHeaders(os.Getenv("TRUST_PROXY_IP_HEADERS") == "true")
 	loginLimiter := apimiddleware.NewIPRateLimiter(10, time.Minute)     // 10 login attempts/min/IP
 	onboardingLimiter := apimiddleware.NewIPRateLimiter(5, time.Minute) // 5 submissions/min/IP
+	referralCheckLimiter := apimiddleware.NewIPRateLimiter(20, time.Minute)
 	portalLimiter := apimiddleware.NewIPRateLimiter(10, time.Minute)    // 10 portal requests/min/IP
 
 	// Public auth endpoint
@@ -178,6 +187,7 @@ func main() {
 	r.Get("/api/v1/public/netzbetreiber-prefixes", handler.ListNetzbetreiberPrefixes)
 	r.Get("/api/v1/public/eegs/{eegID}/info", onboardingHandler.GetPublicEEGInfo)
 	r.With(onboardingLimiter.Middleware).Post("/api/v1/public/eegs/{eegID}/onboarding", onboardingHandler.SubmitOnboarding)
+	r.With(referralCheckLimiter.Middleware).Post("/api/v1/public/eegs/{eegID}/onboarding/check-referral-code", onboardingHandler.CheckReferralCode)
 	r.Get("/api/v1/public/onboarding/status/{token}", onboardingHandler.GetOnboardingStatus)
 	r.With(onboardingLimiter.Middleware).Post("/api/v1/public/onboarding/resend-token", onboardingHandler.ResendToken)
 	r.With(onboardingLimiter.Middleware).Post("/api/v1/public/eegs/{eegID}/onboarding/verify-email", onboardingHandler.VerifyEmail)
@@ -196,6 +206,10 @@ func main() {
 	r.Get("/api/v1/public/portal/eegs", portalHandler.ListMyEEGs)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/switch-eeg", portalHandler.SwitchEEG)
 	r.Get("/api/v1/public/portal/energy", portalHandler.GetEnergy)
+	// Lastspitze je Kalendermonat (404, wenn die EEG den Tab nicht zeigt).
+	r.Get("/api/v1/public/portal/load-peaks/settings", portalHandler.GetLoadPeakSettings)
+	r.Get("/api/v1/public/portal/load-peaks", portalHandler.GetLoadPeaks)
+	r.Get("/api/v1/public/portal/load-peaks/detail", portalHandler.GetLoadPeakDetail)
 	r.Get("/api/v1/public/portal/community-energy", portalHandler.GetCommunityEnergy)
 	r.Get("/api/v1/public/portal/invoices", portalHandler.GetInvoices)
 	r.Get("/api/v1/public/portal/invoices/{invoiceID}/pdf", portalHandler.GetInvoicePDF)
@@ -207,6 +221,8 @@ func main() {
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/email-change", portalHandler.RequestEmailChange)
 	r.Post("/api/v1/public/portal/email-change/confirm/{token}", portalHandler.ConfirmEmailChange)
 	r.Get("/api/v1/public/portal/referral", portalHandler.GetReferral)
+	// Open balance since the member's last invoice (Mindestbetrag je Rechnung).
+	r.Get("/api/v1/public/portal/open-balance", portalHandler.GetOpenBalance)
 
 	authMiddleware := auth.Middleware(jwtSecret)
 
@@ -218,6 +234,16 @@ func main() {
 		r.Post("/eegs", eegHandler.CreateEEG)
 		r.Get("/eegs/{eegID}", eegHandler.GetEEG)
 		r.Put("/eegs/{eegID}", eegHandler.UpdateEEG)
+		// Grußformel der Portal-Mails (eegs.mail_signature, leer = „Ihr EEG-Team").
+		r.Get("/eegs/{eegID}/eda-share-type", eegHandler.GetEdaShareType)
+		r.Put("/eegs/{eegID}/eda-share-type", eegHandler.PutEdaShareType)
+		r.Get("/eegs/{eegID}/nowcast/stammdaten", eegHandler.GetNowcastStammdaten)
+		r.Put("/eegs/{eegID}/nowcast/standort", eegHandler.PutNowcastStandort)
+		r.Get("/eegs/{eegID}/nowcast/kapazitaet", eegHandler.GetNowcastKapazitaet)
+		r.Get("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.GetMeterPointAnlage)
+		r.Put("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.PutMeterPointAnlage)
+		r.Get("/eegs/{eegID}/mail-settings", eegHandler.GetMailSettings)
+		r.Put("/eegs/{eegID}/mail-settings", eegHandler.PutMailSettings)
 		r.Delete("/eegs/{eegID}", eegHandler.DeleteEEG)
 		r.Get("/eegs/{eegID}/members", eegHandler.ListMembers)
 
@@ -303,6 +329,9 @@ func main() {
 		r.Get("/eegs/{eegID}/reports/energy", reportHandler.GetMonthlyEnergy)
 		r.Get("/eegs/{eegID}/reports/members", reportHandler.GetMemberStats)
 		r.Get("/eegs/{eegID}/reports/annual", reportHandler.GetAnnualReport)
+		// Schalter für den Portal-Tab „Lastspitze“.
+		r.Get("/eegs/{eegID}/load-peaks/settings", eegHandler.GetLoadPeakSettings)
+		r.Put("/eegs/{eegID}/load-peaks/settings", eegHandler.PutLoadPeakSettings)
 		r.Get("/eegs/{eegID}/energy/summary", reportHandler.GetEnergySummary)
 		r.Get("/eegs/{eegID}/energy/members", reportHandler.GetRawMemberEnergy)
 
@@ -362,6 +391,7 @@ func main() {
 		// Mitglieder werben Mitglieder (referral bonuses)
 		r.Get("/eegs/{eegID}/referrals/eligible", referralHandler.ListEligible)
 		r.Get("/eegs/{eegID}/referrals", referralHandler.List)
+		r.Put("/eegs/{eegID}/referrals/settings", referralHandler.UpdateSettings)
 		r.Post("/eegs/{eegID}/referrals/{referredMemberID}/grant-bonus", referralHandler.Grant)
 		r.Delete("/eegs/{eegID}/referrals/{referredMemberID}/grant-bonus", referralHandler.CancelPending)
 
@@ -438,12 +468,17 @@ func main() {
 
 		// Email log
 		emailLogHandler := handler.NewEmailLogHandler(emailLogRepo, eegRepo)
+		emailLogHandler.SetOutbox(emailOutboxRepo)
 		r.Get("/eegs/{eegID}/email-log", emailLogHandler.List)
+		r.Get("/eegs/{eegID}/email-outbox", emailLogHandler.OutboxStatus)
 	})
 
 	// Start auto-billing scheduler in background
 	billingScheduler := billing.NewScheduler(eegRepo, readingRepo, billingSvc, emailLogRepo)
 	go billingScheduler.Run(ctx)
+
+	// Retry bulk mails that failed with a temporary SMTP error (provider limits).
+	go mailqueue.NewSender(emailOutboxRepo, eegRepo, invoiceRepo, memberEmailRepo, emailLogRepo).Run(ctx)
 
 	// Start gap-alert checker in background (hourly)
 	gapChecker := billing.NewGapChecker(eegRepo, meterPointRepo, emailLogRepo)

@@ -207,6 +207,16 @@ export default async function MemberDetailPage({ params }: Props) {
             <p className="text-xs font-medium text-slate-500 mb-0.5">Kundenkonto</p>
             <p className="text-sm font-mono text-slate-900">{member.kundenkonto || "—"}</p>
           </div>
+          {eeg?.referral_enabled && member.referral_code && (
+            <div>
+              <p className="text-xs font-medium text-slate-500 mb-0.5">Empfehlungscode</p>
+              <p className="text-sm font-mono text-slate-900">
+                {member.referral_code.length === 8
+                  ? `${member.referral_code.slice(0, 4)}-${member.referral_code.slice(4)}`
+                  : member.referral_code}
+              </p>
+            </div>
+          )}
           <div>
             <p className="text-xs font-medium text-slate-500 mb-0.5">E-Mail</p>
             <p className="text-sm text-slate-900">{member.email || "—"}</p>

@@ -14,6 +14,8 @@ import {
   Customized,
 } from "recharts";
 import type { MonthlyEnergyRow, MemberStat, EnergySummaryRow } from "@/lib/api";
+// Achsenbeschriftungen im de-AT-Format, ohne Float-Rauschen.
+import { fmtAxisEnergy, fmtAxisNumber, UNIT_SPACE } from "@/lib/chart-format";
 
 function useIsMounted(): boolean {
   const [mounted, setMounted] = useState(false);
@@ -107,7 +109,7 @@ export function EnergyFlowChart({ data, colorEinspeisung = "#10b981", colorBezug
           <YAxis
             orientation="left" type="number" scale="auto" mirror={false}
             tick={{ fontSize: 11, fill: "#94a3b8" }}
-            tickFormatter={(v) => `${(v / 1000).toFixed(0)} MWh`}
+            tickFormatter={(v: number) => fmtAxisEnergy(v, { kwhDecimals: 0, mwhDecimals: 0, mwhFrom: 0 })}
             width={64}
           />
           <Tooltip formatter={(v: number) => fmtKwh(v)} />
@@ -150,7 +152,7 @@ export function FinancialChart({ data, colorEinnahmen = "#3b82f6", colorGutschri
           <YAxis
             orientation="left" type="number" scale="auto" mirror={false}
             tick={{ fontSize: 11, fill: "#94a3b8" }}
-            tickFormatter={(v) => `€ ${v}`}
+            tickFormatter={(v: number) => `€${UNIT_SPACE}${fmtAxisNumber(v, 0)}`}
             width={64}
           />
           <Tooltip formatter={(v: number) => fmtEur(v)} />
@@ -203,7 +205,7 @@ export function MemberEnergyChart({ data, memberNames, colorEinspeisung = "#6366
           <XAxis
             orientation="bottom" type="number" scale="auto" height={30} mirror={false}
             tick={{ fontSize: 11, fill: "#94a3b8" }}
-            tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(1)} MWh` : `${v} kWh`}
+            tickFormatter={(v: number) => fmtAxisEnergy(v, { kwhDecimals: 0, mwhDecimals: 1, kwhUnit: true })}
           />
           <YAxis
             orientation="left" type="category" scale="auto" mirror={false}
@@ -538,8 +540,8 @@ export function EnergySummaryChart({
 
   const yTickFormatter =
     granularity === "day" || granularity === "15min"
-      ? (v: number) => v >= 1000 ? `${(v / 1000).toFixed(2)} MWh` : `${v % 1 === 0 ? v : v.toFixed(2)}`
-      : (v: number) => v >= 1000 ? `${(v / 1000).toFixed(0)} MWh` : `${v}`;
+      ? (v: number) => fmtAxisEnergy(v, { kwhDecimals: 2, mwhDecimals: 2 })
+      : (v: number) => fmtAxisEnergy(v, { kwhDecimals: 0, mwhDecimals: 0 });
 
   // Merge historical and forecast data.
   // Forecast bars are only shown for "day" granularity (month view with daily bars).
@@ -753,14 +755,14 @@ export function ProductionConsumptionChart({
               yAxisId="left"
               orientation="left" type="number" scale="auto" mirror={false}
               tick={{ fontSize: 11, fill: "#94a3b8" }}
-              tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)} MWh` : `${v}`)}
+              tickFormatter={(v: number) => fmtAxisEnergy(v, { kwhDecimals: 0, mwhDecimals: 0 })}
               width={64}
             />
             <YAxis
               yAxisId="right"
               orientation="right" type="number" scale="auto" mirror={false}
               tick={{ fontSize: 11, fill: "#94a3b8" }}
-              tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)} MWh` : `${v}`)}
+              tickFormatter={(v: number) => fmtAxisEnergy(v, { kwhDecimals: 0, mwhDecimals: 0 })}
               width={64}
             />
             <Tooltip formatter={(v: number, name: string) => [fmtKwh(v), name]} contentStyle={{ fontSize: 12 }} />

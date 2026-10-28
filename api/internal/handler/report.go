@@ -160,7 +160,8 @@ func (h *ReportHandler) GetRawMemberEnergy(w http.ResponseWriter, r *http.Reques
 		zaehlpunkt = &s
 	}
 
-	stats, err := h.reportRepo.RawMemberEnergy(r.Context(), eeg.ID, from, to, memberID, zaehlpunkt)
+	includeL3 := r.URL.Query().Get("include_l3") == "true"
+	stats, err := h.reportRepo.RawMemberEnergy(r.Context(), eeg.ID, from, to, memberID, zaehlpunkt, includeL3)
 	if err != nil {
 		jsonError(w, "query failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -227,7 +228,8 @@ func (h *ReportHandler) GetEnergySummary(w http.ResponseWriter, r *http.Request)
 		zaehlpunkt = &s
 	}
 
-	rows, err := h.reportRepo.EnergySummary(r.Context(), eeg.ID, from, to, granularity, memberID, zaehlpunkt)
+	includeL3 := r.URL.Query().Get("include_l3") == "true"
+	rows, err := h.reportRepo.EnergySummary(r.Context(), eeg.ID, from, to, granularity, memberID, zaehlpunkt, includeL3)
 	if err != nil {
 		jsonError(w, "query failed: "+err.Error(), http.StatusInternalServerError)
 		return

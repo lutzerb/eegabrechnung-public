@@ -1,3 +1,5 @@
+import { clientIP } from "@/lib/client-ip";
+
 const API = process.env.API_INTERNAL_URL || "http://localhost:8080";
 
 // Public endpoint — no auth required
@@ -12,7 +14,10 @@ const body = await request.json();
     `${API}/api/v1/public/eegs/${params.eegId}/onboarding/verify-email`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Real-IP": clientIP(request),
+      },
       body: JSON.stringify(body),
     }
   );

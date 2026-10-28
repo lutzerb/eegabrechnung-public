@@ -285,6 +285,11 @@ func (h *MemberHandler) GetMember(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		factors = map[uuid.UUID]float64{}
 	}
+	if eeg.ReferralEnabled && m.ReferralCode == "" {
+		if code, err := h.memberRepo.GetOrCreateReferralCode(r.Context(), m.ID); err == nil {
+			m.ReferralCode = code
+		}
+	}
 	mw := toMemberWithMPs(*m, mps, factors, edaStatus)
 	if effTariffs, err := h.memberRepo.EffectiveTariffs(r.Context(), eeg.ID); err == nil {
 		if et, ok := effTariffs[m.ID]; ok {

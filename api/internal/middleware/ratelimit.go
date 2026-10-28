@@ -78,11 +78,39 @@ func (rl *ipRateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// clientIP extracts the real client IP from the request.
-// Prefers CF-Connecting-IP (set by Cloudflare Tunnel) over RemoteAddr.
+// trustProxyIPHeaders enables X-Real-IP / X-Forwarded-For in clientIP. Off by default: those
+// headers are only trustworthy if EVERY request reaches the API through a reverse proxy that
+// overwrites them (e.g. ingress-nginx). Where the API port is also reachable directly, a client
+// could forge them and sidestep the rate limits. See TRUST_PROXY_IP_HEADERS in CLAUDE.md.
+var trustProxyIPHeaders bool
+
+// SetTrustProxyIPHeaders switches the proxy-header evaluation in clientIP on or off.
+func SetTrustProxyIPHeaders(v bool) { trustProxyIPHeaders = v }
+
+// clientIP extracts the client IP used as the rate-limit key.
+//
+// Order: CF-Connecting-IP (Cloudflare Tunnel); with TRUST_PROXY_IP_HEADERS also X-Real-IP and
+// the LAST entry of X-Forwarded-For (nginx appends to a client-supplied list, so only the last
+// entry is trustworthy — the first is freely choosable); finally RemoteAddr.
+//
+// Without those headers every call coming through the Next.js proxy shows up with the web
+// container's IP, i.e. one shared bucket for all visitors.
 func clientIP(r *http.Request) string {
 	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 		return strings.TrimSpace(ip)
+	}
+	if trustProxyIPHeaders {
+		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+			return ip
+		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			if i := strings.LastIndex(xff, ","); i != -1 {
+				xff = xff[i+1:]
+			}
+			if ip := strings.TrimSpace(xff); ip != "" {
+				return ip
+			}
+		}
 	}
 	// Strip port from RemoteAddr
 	addr := r.RemoteAddr

@@ -192,6 +192,7 @@ export default function ReportsPage() {
   // Member + meter point filter
   const [selectedMemberId, setSelectedMemberId] = useState<string>("");
   const [selectedZaehlpunkt, setSelectedZaehlpunkt] = useState<string>("");
+  const [includeL3, setIncludeL3] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
 
   // Data
@@ -282,13 +283,14 @@ export default function ReportsPage() {
       if (dataSource === "raw") {
         const memberParam = selectedMemberId ? `&member_id=${selectedMemberId}` : "";
         const zpParam = selectedZaehlpunkt ? `&zaehlpunkt=${encodeURIComponent(selectedZaehlpunkt)}` : "";
+        const l3Param = includeL3 ? "&include_l3=true" : "";
         const [summaryRes, memberStatsRes] = await Promise.all([
           fetch(
-            `/api/eegs/${eegId}/energy/summary?from=${from}&to=${to}&granularity=${granularity}${memberParam}${zpParam}`,
+            `/api/eegs/${eegId}/energy/summary?from=${from}&to=${to}&granularity=${granularity}${memberParam}${zpParam}${l3Param}`,
             { headers: authHeaders }
           ),
           // Raw mode: use actual readings per member (works for any date range incl. single day)
-          fetch(`/api/eegs/${eegId}/energy/members?from=${from}&to=${to}${memberParam}${zpParam}`, {
+          fetch(`/api/eegs/${eegId}/energy/members?from=${from}&to=${to}${memberParam}${zpParam}${l3Param}`, {
             headers: authHeaders,
           }),
         ]);
@@ -313,7 +315,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, eegId, dataSource, getRange, periodMode, selectedYear, selectedMemberId, selectedZaehlpunkt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, eegId, dataSource, getRange, periodMode, selectedYear, selectedMemberId, selectedZaehlpunkt, includeL3]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     load();
@@ -700,10 +702,21 @@ export default function ReportsPage() {
             <svg className="w-4 h-4 mt-0.5 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
             </svg>
-            <span>
-              <strong>L3-Messwerte im Zeitraum:</strong> Der Netzbetreiber hat fehlerhafte Messwerte (Qualitätskennzeichen L3) übermittelt — diese werden nicht abgerechnet.
-              {" "}Betroffen: {names}.
-            </span>
+            <div>
+              <p>
+                <strong>L3-Messwerte im Zeitraum:</strong> Der Netzbetreiber hat fehlerhafte Messwerte (Qualitätskennzeichen L3) übermittelt — diese werden nicht abgerechnet.
+                {" "}Betroffen: {names}.
+              </p>
+              <label className="mt-2 inline-flex items-center gap-2 cursor-pointer font-medium text-amber-900">
+                <input
+                  type="checkbox"
+                  checked={includeL3}
+                  onChange={(e) => setIncludeL3(e.target.checked)}
+                  className="h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                />
+                L3-Werte in dieser Auswertung anzeigen
+              </label>
+            </div>
           </div>
         );
       })()}
