@@ -330,6 +330,23 @@ func (r *MemberRepository) IsAssignableTariff(ctx context.Context, eegID, schedu
 	return ok, err
 }
 
+// BulkAssignTariffPlan sets members.tariff_schedule_id (nil = back to Standardtarif)
+// for the given members of eegID, or for every member of the EEG when memberIDs is
+// empty. Returns the number of updated members. IDs of other EEGs are ignored.
+func (r *MemberRepository) BulkAssignTariffPlan(ctx context.Context, eegID uuid.UUID, scheduleID *uuid.UUID, memberIDs []uuid.UUID) (int64, error) {
+	args := []any{eegID, scheduleID}
+	where := "eeg_id = $1"
+	if len(memberIDs) > 0 {
+		args = append(args, memberIDs)
+		where += " AND id = ANY($3)"
+	}
+	tag, err := r.db.Exec(ctx, `UPDATE members SET tariff_schedule_id = $2 WHERE `+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("bulk assign tariff plan: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // EffectiveTariffs returns, per member of the EEG, the tariff plan that is valid right now:
 // an active Individualtarif, else the assigned EEG-wide plan, else the Standardtarif.
 // Source "none" means no plan applies (flat EEG prices).

@@ -237,11 +237,18 @@ func main() {
 		// Grußformel der Portal-Mails (eegs.mail_signature, leer = „Ihr EEG-Team").
 		r.Get("/eegs/{eegID}/eda-share-type", eegHandler.GetEdaShareType)
 		r.Put("/eegs/{eegID}/eda-share-type", eegHandler.PutEdaShareType)
-		r.Get("/eegs/{eegID}/nowcast/stammdaten", eegHandler.GetNowcastStammdaten)
-		r.Put("/eegs/{eegID}/nowcast/standort", eegHandler.PutNowcastStandort)
-		r.Get("/eegs/{eegID}/nowcast/kapazitaet", eegHandler.GetNowcastKapazitaet)
-		r.Get("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.GetMeterPointAnlage)
-		r.Put("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.PutMeterPointAnlage)
+		// Now-Cast: standardmäßig aus. Ohne NOWCAST_ENABLED=true gibt es diese
+		// Routen nicht (404), und die Web-Oberfläche blendet Tab und Felder aus.
+		if os.Getenv("NOWCAST_ENABLED") == "true" {
+			r.Get("/eegs/{eegID}/nowcast/stammdaten", eegHandler.GetNowcastStammdaten)
+			r.Put("/eegs/{eegID}/nowcast/standort", eegHandler.PutNowcastStandort)
+			r.Get("/eegs/{eegID}/nowcast/kapazitaet", eegHandler.GetNowcastKapazitaet)
+			r.Get("/eegs/{eegID}/nowcast/freigabe", eegHandler.GetNowcastFreigabe)
+			r.Post("/eegs/{eegID}/nowcast/freigabe", eegHandler.PostNowcastFreigabe)
+			r.Delete("/eegs/{eegID}/nowcast/freigabe", eegHandler.DeleteNowcastFreigabe)
+			r.Get("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.GetMeterPointAnlage)
+			r.Put("/eegs/{eegID}/meter-points/{meterPointID}/anlage", eegHandler.PutMeterPointAnlage)
+		}
 		r.Get("/eegs/{eegID}/mail-settings", eegHandler.GetMailSettings)
 		r.Put("/eegs/{eegID}/mail-settings", eegHandler.PutMailSettings)
 		r.Delete("/eegs/{eegID}", eegHandler.DeleteEEG)
@@ -268,6 +275,7 @@ func main() {
 		r.Get("/eegs/{eegID}/billing/runs/{runID}/zip", billingHandler.ZipBillingRun)
 		r.Get("/eegs/{eegID}/billing/runs/{runID}/export", billingHandler.ExportBillingRun)
 		r.Post("/eegs/{eegID}/billing/runs/{runID}/send-all", billingHandler.SendAllInvoices)
+		r.Post("/eegs/{eegID}/billing/runs/{runID}/send-preview", billingHandler.SendPreview)
 		r.Post("/eegs/{eegID}/billing/runs/{runID}/finalize", billingHandler.FinalizeBillingRun)
 		r.Delete("/eegs/{eegID}/billing/runs/{runID}", billingHandler.DeleteBillingRun)
 		r.Post("/eegs/{eegID}/billing/runs/{runID}/cancel", billingHandler.CancelBillingRun)
@@ -288,6 +296,7 @@ func main() {
 		r.Get("/eegs/{eegID}/members/{memberID}/sepa-mandat/history", memberHandler.GetSepaMandatHistory)
 		r.Get("/eegs/{eegID}/members/next-kundenkonto", memberHandler.NextKundenkontoSuggestion)
 		r.Post("/eegs/{eegID}/members/bulk-kundenkonto", memberHandler.BulkAssignKundenkonto)
+		r.Post("/eegs/{eegID}/members/bulk-tariff-plan", memberHandler.BulkAssignTariffPlan)
 
 		// Meter point CRUD
 		r.Post("/eegs/{eegID}/members/{memberID}/meter-points", meterPointHandler.CreateMeterPoint)

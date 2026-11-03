@@ -5,7 +5,7 @@ const API_INTERNAL_URL =
   process.env.API_INTERNAL_URL || "http://eegabrechnung-api:8080";
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{  eegId: string; runId: string  }> }
 ) {
   const params = await context.params;
@@ -18,7 +18,11 @@ const session = await auth();
     `${API_INTERNAL_URL}/api/v1/eegs/${params.eegId}/billing/runs/${params.runId}/send-all`,
     {
       method: "POST",
-      headers: { Authorization: `Bearer ${session.accessToken}` },
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: await req.text(),
     }
   );
 

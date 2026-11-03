@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import TariffMemberAssign from "./tariff-member-assign";
 import { useSession } from "next-auth/react";
 
 interface OemagMonthPrice { month: number; pv_price: number; wind_price: number; }
@@ -47,8 +48,8 @@ const OVERRIDE_FIELDS: Array<{
   { key: "meter_fee_eur_override", label: "Fixgebühr", unit: "EUR", step: "0.01" },
   { key: "participation_fee_eur_override", label: "Mitgliedsbeitrag", unit: "EUR", step: "0.01" },
   { key: "zaehlpunkts_gebuehr_eur_override", label: "Zählpunktsgebühr", unit: "EUR/ZP", step: "0.01" },
-  { key: "servicegebuehr_bezug_ct_kwh_override", label: "Servicegebühr Bezug", unit: "ct/kWh", step: "0.01" },
-  { key: "servicegebuehr_einspeisung_ct_kwh_override", label: "Servicegebühr Einspeisung", unit: "ct/kWh", step: "0.01" },
+  { key: "servicegebuehr_bezug_ct_kwh_override", label: "Servicegebühr Bezug", unit: "ct/kWh", step: "0.001" },
+  { key: "servicegebuehr_einspeisung_ct_kwh_override", label: "Servicegebühr Einspeisung", unit: "ct/kWh", step: "0.001" },
 ];
 
 const MONTH_NAMES = ["Jänner","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
@@ -215,7 +216,7 @@ function MonthlyEditor({ schedule, eegEnergyPrice, eegProducerPrice, onSave, sav
       <div className="flex items-center gap-2 mb-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
         <span className="text-xs font-medium text-slate-600 whitespace-nowrap">Bezug = Einspeisung +</span>
         <input
-          type="number" step="0.01" min="0" value={diff}
+          type="number" step="0.001" min="0" value={diff}
           onChange={(e) => setDiff(e.target.value)}
           placeholder="z.B. 3.00"
           className="w-24 px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right"
@@ -269,12 +270,12 @@ function MonthlyEditor({ schedule, eegEnergyPrice, eegProducerPrice, onSave, sav
             <tr key={m} className="hover:bg-slate-50">
               <td className="px-3 py-2 text-slate-700 font-medium">{name} {year}</td>
               <td className="px-3 py-1.5">
-                <input type="number" step="0.01" min="0" value={prices[m].energy_price}
+                <input type="number" step="0.001" min="0" value={prices[m].energy_price}
                   onChange={(e) => setPrice(m, "energy_price", e.target.value)}
                   className="w-full px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right" />
               </td>
               <td className="px-3 py-1.5">
-                <input type="number" step="0.01" min="0" value={prices[m].producer_price}
+                <input type="number" step="0.001" min="0" value={prices[m].producer_price}
                   onChange={(e) => setPrice(m, "producer_price", e.target.value)}
                   className="w-full px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right" />
               </td>
@@ -370,7 +371,7 @@ function AnnualEditor({ schedule, eegEnergyPrice, eegProducerPrice, onSave, savi
       <div className="flex items-center gap-2 mb-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
         <span className="text-xs font-medium text-slate-600 whitespace-nowrap">Bezug = Einspeisung +</span>
         <input
-          type="number" step="0.01" min="0" value={diff}
+          type="number" step="0.001" min="0" value={diff}
           onChange={(e) => setDiff(e.target.value)}
           placeholder="z.B. 3.00"
           className="w-24 px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right"
@@ -400,12 +401,12 @@ function AnnualEditor({ schedule, eegEnergyPrice, eegProducerPrice, onSave, savi
                   {y}{isCurrent && <span className="ml-1 text-xs font-normal text-blue-500">aktuell</span>}
                 </td>
                 <td className="px-3 py-1.5">
-                  <input type="number" step="0.01" min="0" value={prices[i].energy_price}
+                  <input type="number" step="0.001" min="0" value={prices[i].energy_price}
                     onChange={(e) => setPrice(i, "energy_price", e.target.value)}
                     className="w-full px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right" />
                 </td>
                 <td className="px-3 py-1.5">
-                  <input type="number" step="0.01" min="0" value={prices[i].producer_price}
+                  <input type="number" step="0.001" min="0" value={prices[i].producer_price}
                     onChange={(e) => setPrice(i, "producer_price", e.target.value)}
                     className="w-full px-2 py-1 border border-slate-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 text-right" />
                 </td>
@@ -830,6 +831,10 @@ export default function TariffManager({ eegId, eegEnergyPrice, eegProducerPrice,
                 </p>
               </div>
             </div>
+
+            {!memberId && (selected.is_active || selected.is_default) && (
+              <TariffMemberAssign eegId={eegId} schedule={selected} onAssigned={reloadList} />
+            )}
 
             {(memberId || !selected.is_default) && (
               <div className="mb-6 rounded-lg bg-amber-50 border border-amber-200 p-4">

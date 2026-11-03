@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lutzerb/eegabrechnung/internal/eda/edaversion"
 )
 
 // CMRevoke XML builder for Austrian EDA CustomerConsent revocation.
@@ -40,6 +42,17 @@ type CMRevokeParams struct {
 	// Optional
 	ReasonKey int    // 0 = omit; 1-9 = reason code
 	Reason    string // free text, max 50 chars
+}
+
+// cmRevokeProcessDateHistory says whether the ProcessDirectory carries a
+// ProcessDate (and in which element order). Namespace and SchemaVersion stay
+// 01p10/01.10, but with CM_REV_SP_01.30 (Marktprozesse 04.10, from 2026-10-05)
+// edanet's validator rejects ProcessDate and expects ConsentId before
+// MeteringPoint — the layout the Netzbetreiber use for AUFHEBUNG_CCMI as well.
+// See api/internal/eda/edaversion for the cutover mechanism.
+var cmRevokeProcessDateHistory = []edaversion.Entry[bool]{
+	{Value: true},
+	{From: edaversion.Cutover2026_10_05, Value: false},
 }
 
 // BuildCMRevoke builds an outbound CMRevoke 01.10 XML message for revoking customer consent.
@@ -92,6 +105,30 @@ func BuildCMRevoke(p CMRevokeParams) (string, error) {
 
 	now := time.Now()
 
+	var processDir any
+	if edaversion.Resolve(cmRevokeProcessDateHistory, now) {
+		processDir = cmRevokeProcessDirLegacyXML{
+			MessageID:      msgID,
+			ConversationID: convID,
+			ProcessDate:    now.Format(cpDateLayout),
+			MeteringPoint:  p.MeteringPoint,
+			ConsentID:      consentID,
+			ConsentEnd:     p.ConsentEnd.Format(cpDateLayout),
+			ReasonKey:      reasonKey,
+			Reason:         reason,
+		}
+	} else {
+		processDir = cmRevokeProcessDirXML{
+			MessageID:      msgID,
+			ConversationID: convID,
+			ConsentID:      consentID,
+			MeteringPoint:  p.MeteringPoint,
+			ConsentEnd:     p.ConsentEnd.Format(cpDateLayout),
+			ReasonKey:      reasonKey,
+			Reason:         reason,
+		}
+	}
+
 	doc := cmRevokeXML{
 		NS:    cmRevokeNS,
 		NSct:  cpCommonNS,
@@ -108,16 +145,7 @@ func BuildCMRevoke(p CMRevokeParams) (string, error) {
 			Sector:      "01",
 			MessageCode: "AUFHEBUNG_CCMS",
 		},
-		ProcessDir: cmRevokeProcessDirXML{
-			MessageID:      msgID,
-			ConversationID: convID,
-			ProcessDate:    now.Format(cpDateLayout),
-			MeteringPoint:  p.MeteringPoint,
-			ConsentID:      consentID,
-			ConsentEnd:     p.ConsentEnd.Format(cpDateLayout),
-			ReasonKey:      reasonKey,
-			Reason:         reason,
-		},
+		ProcessDir: processDir,
 	}
 
 	out, err := xml.MarshalIndent(doc, "", "  ")
@@ -135,7 +163,7 @@ type cmRevokeXML struct {
 	NSct       string                 `xml:"xmlns:ct,attr"`
 	NSxsi      string                 `xml:"xmlns:xsi,attr"`
 	MarketDir  cmRevokeMarketDirXML   `xml:"cp:MarketParticipantDirectory"`
-	ProcessDir cmRevokeProcessDirXML  `xml:"cp:ProcessDirectory"`
+	ProcessDir any                    `xml:"cp:ProcessDirectory"`
 }
 
 type cmRevokeMarketDirXML struct {
@@ -147,7 +175,19 @@ type cmRevokeMarketDirXML struct {
 	MessageCode   string             `xml:"cp:MessageCode"`
 }
 
+// cmRevokeProcessDirXML is the CM_REV_SP_01.30 layout (no ProcessDate).
 type cmRevokeProcessDirXML struct {
+	MessageID      string `xml:"ct:MessageId"`
+	ConversationID string `xml:"ct:ConversationId"`
+	ConsentID      string `xml:"cp:ConsentId"`
+	MeteringPoint  string `xml:"cp:MeteringPoint"`
+	ConsentEnd     string `xml:"cp:ConsentEnd"`
+	ReasonKey      *int   `xml:"cp:ReasonKey,omitempty"`
+	Reason         string `xml:"cp:Reason,omitempty"`
+}
+
+// cmRevokeProcessDirLegacyXML is the CM_REV_SP_01.00 layout (until 2026-10-04).
+type cmRevokeProcessDirLegacyXML struct {
 	MessageID      string `xml:"ct:MessageId"`
 	ConversationID string `xml:"ct:ConversationId"`
 	ProcessDate    string `xml:"cp:ProcessDate"`

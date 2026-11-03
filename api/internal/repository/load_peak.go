@@ -175,3 +175,21 @@ func (r *EEGRepository) SetLoadPeakPortalEnabled(ctx context.Context, eegID uuid
 	}
 	return nil
 }
+
+// LoadPeakInfoURL returns the optional explanation link of the "Lastspitze" tab
+// (eegs.load_peak_info_url); "" = no link.
+func (r *EEGRepository) LoadPeakInfoURL(ctx context.Context, eegID uuid.UUID) (string, error) {
+	var u string
+	if err := r.db.QueryRow(ctx, `SELECT load_peak_info_url FROM eegs WHERE id = $1`, eegID).Scan(&u); err != nil {
+		return "", fmt.Errorf("get load_peak_info_url: %w", err)
+	}
+	return u, nil
+}
+
+// SetLoadPeakInfoURL stores the explanation link; "" removes it.
+func (r *EEGRepository) SetLoadPeakInfoURL(ctx context.Context, eegID uuid.UUID, u string) error {
+	if _, err := r.db.Exec(ctx, `UPDATE eegs SET load_peak_info_url = $2 WHERE id = $1`, eegID, u); err != nil {
+		return fmt.Errorf("set load_peak_info_url: %w", err)
+	}
+	return nil
+}

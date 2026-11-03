@@ -332,7 +332,7 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
                     <input
                       type="number"
                       name="eda_participation_factor"
-                      min="0"
+                      min="1"
                       max="100"
                       step="0.01"
                       defaultValue="100"

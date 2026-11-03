@@ -181,7 +181,7 @@ func (s *Service) meterPointsByZaehlpunkt(ctx context.Context, memberID uuid.UUI
 // explicitly set, e.g. legacy meter points predating this tracking) leaves
 // that bound unclamped. abgemeldet_am is the first inactive day (exclusive),
 // mirroring the convention in reading.go's MissingIntervals. Returns
-// ok=false if the clamp collapses the row entirely (should be dropped).
+// ok=false if the clamp collapses the row entirely (callers keep the unclamped month then).
 func clampRowToRegistration(von, bis time.Time, mp domain.MeterPoint) (time.Time, time.Time, bool) {
 	if mp.RegistriertSeit != nil {
 		start := time.Date(mp.RegistriertSeit.Year(), mp.RegistriertSeit.Month(), mp.RegistriertSeit.Day(), 0, 0, 0, 0, von.Location())
@@ -198,6 +198,62 @@ func clampRowToRegistration(von, bis time.Time, mp domain.MeterPoint) (time.Time
 	return von, bis, !bis.Before(von)
 }
 
+// clampToActiveWindow narrows a per-month row's [von,bis] to the Zählpunkt's real active
+// window. The registration history (meter_point_registration_periods) is authoritative: a
+// Zählpunkt that was deregistered and registered again inside the billing period has several
+// periods, whereas meter_points.registriert_seit only holds the latest registration (which
+// would cut off everything before it). The row is narrowed to the span covered by the
+// periods overlapping the month. Without history it falls back to the meter point's own
+// registriert_seit/abgemeldet_am (clampRowToRegistration). A row only exists because
+// readings exist for that month, so if no window overlaps it, the full month is kept
+// instead of dropping the row — it is billed either way.
+func (s *Service) clampToActiveWindow(ctx context.Context, mpByZP map[string]domain.MeterPoint, cache map[string][]domain.MeterPointRegistrationPeriod, zp string, von, bis time.Time) (time.Time, time.Time) {
+	mp, ok := mpByZP[zp]
+	if !ok {
+		return von, bis
+	}
+	periods, cached := cache[zp]
+	if !cached {
+		periods, _ = s.meterPointRepo.ListRegistrationHistory(ctx, mp.EegID, zp)
+		cache[zp] = periods
+	}
+	if len(periods) == 0 {
+		if v, b, keep := clampRowToRegistration(von, bis, mp); keep {
+			return v, b
+		}
+		return von, bis
+	}
+	var first, last time.Time
+	found := false
+	for _, p := range periods {
+		start := time.Date(p.RegistriertSeit.Year(), p.RegistriertSeit.Month(), p.RegistriertSeit.Day(), 0, 0, 0, 0, von.Location())
+		if start.Before(von) {
+			start = von
+		}
+		end := bis
+		if p.AbgemeldetAm != nil { // first inactive day (exclusive)
+			end = time.Date(p.AbgemeldetAm.Year(), p.AbgemeldetAm.Month(), p.AbgemeldetAm.Day(), 0, 0, 0, 0, von.Location()).AddDate(0, 0, -1)
+			if end.After(bis) {
+				end = bis
+			}
+		}
+		if end.Before(start) {
+			continue
+		}
+		if !found || start.Before(first) {
+			first = start
+		}
+		if !found || end.After(last) {
+			last = end
+		}
+		found = true
+	}
+	if !found {
+		return von, bis
+	}
+	return first, last
+}
+
 // energyPeriodRows builds the Netzbezug/Community-Verbrauch breakdown table data
 // for the "individuell" invoice design (see internal/invoice/pdf_theme.go). Only
 // called when eeg.InvoiceDesign == "individuell" — it's an extra query the
@@ -209,17 +265,12 @@ func (s *Service) energyPeriodRows(ctx context.Context, memberID uuid.UUID, from
 		return nil
 	}
 	mpByZP := s.meterPointsByZaehlpunkt(ctx, memberID)
+	periodCache := map[string][]domain.MeterPointRegistrationPeriod{}
 	result := make([]invoice.EnergyPeriodRow, 0, len(rows))
 	for _, r := range rows {
 		monthStart := time.Date(r.Month.Year(), r.Month.Month(), 1, 0, 0, 0, 0, r.Month.Location())
 		monthEnd := monthStart.AddDate(0, 1, -1)
-		if mp, ok := mpByZP[r.Zaehlpunkt]; ok {
-			var keep bool
-			monthStart, monthEnd, keep = clampRowToRegistration(monthStart, monthEnd, mp)
-			if !keep {
-				continue
-			}
-		}
+		monthStart, monthEnd = s.clampToActiveWindow(ctx, mpByZP, periodCache, r.Zaehlpunkt, monthStart, monthEnd)
 		result = append(result, invoice.EnergyPeriodRow{
 			Zaehlpunkt:            r.Zaehlpunkt,
 			ZeitraumVon:           monthStart,
@@ -243,17 +294,12 @@ func (s *Service) generationPeriodRows(ctx context.Context, memberID uuid.UUID, 
 		return nil
 	}
 	mpByZP := s.meterPointsByZaehlpunkt(ctx, memberID)
+	periodCache := map[string][]domain.MeterPointRegistrationPeriod{}
 	result := make([]invoice.GenerationPeriodRow, 0, len(rows))
 	for _, r := range rows {
 		monthStart := time.Date(r.Month.Year(), r.Month.Month(), 1, 0, 0, 0, 0, r.Month.Location())
 		monthEnd := monthStart.AddDate(0, 1, -1)
-		if mp, ok := mpByZP[r.Zaehlpunkt]; ok {
-			var keep bool
-			monthStart, monthEnd, keep = clampRowToRegistration(monthStart, monthEnd, mp)
-			if !keep {
-				continue
-			}
-		}
+		monthStart, monthEnd = s.clampToActiveWindow(ctx, mpByZP, periodCache, r.Zaehlpunkt, monthStart, monthEnd)
 		result = append(result, invoice.GenerationPeriodRow{
 			Zaehlpunkt:           r.Zaehlpunkt,
 			ZeitraumVon:          monthStart,
@@ -326,7 +372,7 @@ type SendAllResult struct {
 
 // SendAll sends all unsent (draft/pending) invoices for the given EEG
 // (optionally scoped to a billing run) to members who have an email address and a generated PDF.
-func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uuid.UUID) (*SendAllResult, error) {
+func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uuid.UUID, note string) (*SendAllResult, error) {
 	eeg, err := s.eegRepo.GetByIDInternal(ctx, eegID)
 	if err != nil {
 		return nil, fmt.Errorf("get eeg: %w", err)
@@ -404,7 +450,7 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 
 		invID := inv.ID
 		memID := member.ID
-		msgBytes, buildErr := invoice.BuildInvoiceMessage(mailutil.FormatAddress(eeg.DisplayNameOrName(), smtpCfg.From), member.Email, inv, eeg, member, pdfData, eeg.PortalBaseURL)
+		msgBytes, buildErr := invoice.BuildInvoiceMessage(mailutil.FormatAddress(eeg.DisplayNameOrName(), smtpCfg.From), member.Email, inv, eeg, member, pdfData, eeg.PortalBaseURL, note)
 		if buildErr != nil {
 			result.Failed++
 			result.Errors = append(result.Errors, fmt.Sprintf("invoice %s (%s): build message: %v", inv.ID, member.Email, buildErr))
@@ -1333,23 +1379,31 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 		return nil, fmt.Errorf("get member: %w", err)
 	}
 
+	// inv.PeriodStart/End are bare dates (midnight UTC). Billing used Vienna-local day
+	// boundaries with an inclusive end of day — rebuild the same window so a regenerated
+	// PDF covers the whole last day too.
+	periodStart := time.Date(inv.PeriodStart.Year(), inv.PeriodStart.Month(), inv.PeriodStart.Day(), 0, 0, 0, 0, viennaLoc)
+	periodEnd := time.Date(inv.PeriodEnd.Year(), inv.PeriodEnd.Month(), inv.PeriodEnd.Day(), 23, 59, 59, 0, viennaLoc)
+
 	// Re-fetch energy sums for this member/period to recover per-direction data
-	sums, err := s.readingRepo.SumByMemberAndPeriod(ctx, inv.EegID, inv.PeriodStart, inv.PeriodEnd)
+	sums, err := s.readingRepo.SumByMemberAndPeriod(ctx, inv.EegID, periodStart, periodEnd)
 	if err != nil {
 		return nil, fmt.Errorf("sum readings: %w", err)
 	}
 	consumptionKwh := inv.ConsumptionKwh
 	generationKwh := inv.GenerationKwh
-	for _, s := range sums {
-		if s.MemberID == inv.MemberID {
-			consumptionKwh = s.ConsumptionKwh
-			generationKwh = s.GenerationKwh
-			break
+	if consumptionKwh == 0 && generationKwh == 0 { // stored billed kWh are authoritative; re-sum only as fallback
+		for _, s := range sums {
+			if s.MemberID == inv.MemberID {
+				consumptionKwh = s.ConsumptionKwh
+				generationKwh = s.GenerationKwh
+				break
+			}
 		}
 	}
 
 	// Meter points
-	consumptionMPs, generationMPs := s.meterPointKwhBreakdown(ctx, inv.MemberID, inv.PeriodStart, inv.PeriodEnd, consumptionKwh, generationKwh)
+	consumptionMPs, generationMPs := s.meterPointKwhBreakdown(ctx, inv.MemberID, periodStart, periodEnd, consumptionKwh, generationKwh)
 
 	// Reconstruct net amounts from stored VAT data
 	// NetAmount = ConsumptionNet - GenerationNet; VAT amounts are stored explicitly.
@@ -1415,26 +1469,60 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 	// not what fees actually applied at billing time (member Individualtarif overrides aren't
 	// persisted per-invoice). Uses *current* EEG/meter-point state, same caveat as the price
 	// reconstruction above.
+	// Fee rates: EEG defaults, overridden per field by the member's resolved tariff plan
+	// (Individualtarif > assigned plan > Standardtarif) — same cascade as RunBilling.
+	meterFee, participationFee, zpGebuehr := eeg.MeterFeeEur, eeg.ParticipationFeeEur, eeg.ZaehlpunktsGebuehrEur
+	serviceFeeBezugRate, serviceFeeEinspeisungRate := eeg.ServicegebuehrBezugCtKwh, eeg.ServicegebuehrEinspeisungCtKwh
+	var priceTariff *domain.TariffSchedule
+	if tariffs, terr := s.tariffRepo.LoadBillingTariffs(ctx, inv.EegID, periodStart, periodEnd); terr == nil && tariffs != nil {
+		resolved := tariffs.Resolve(inv.MemberID)
+		priceTariff = resolved.PriceTariff
+		if v := resolved.MeterFeeEur; v != nil {
+			meterFee = *v
+		}
+		if v := resolved.ParticipationFeeEur; v != nil {
+			participationFee = *v
+		}
+		if v := resolved.ZaehlpunktsGebuehrEur; v != nil {
+			zpGebuehr = *v
+		}
+		if v := resolved.ServicegebuehrBezugCtKwh; v != nil {
+			serviceFeeBezugRate = *v
+		}
+		if v := resolved.ServicegebuehrEinspeisung; v != nil {
+			serviceFeeEinspeisungRate = *v
+		}
+	}
 	activeZPCount, _ := s.meterPointRepo.CountActiveByMember(ctx, inv.MemberID)
 	regenFeeMonths := 1
 	if eeg.FeeBillingMode == "per_month" {
-		regenFeeMonths = calendarMonthsSpanned(inv.PeriodStart, inv.PeriodEnd)
+		regenFeeMonths = calendarMonthsSpanned(periodStart, periodEnd)
 	}
-	zpGebuehrTotal := float64(activeZPCount) * eeg.ZaehlpunktsGebuehrEur * float64(regenFeeMonths)
+	zpGebuehrTotal := float64(activeZPCount) * zpGebuehr * float64(regenFeeMonths)
 	// Zusatzzähler — same best-effort recompute-from-current-state caveat as the fees above.
 	var extraMeterLines []invoice.ExtraMeterLine
 	var extraMeterTotal float64
 	if eeg.ExtraMetersEnabled {
-		extraMeterLines, extraMeterTotal, _ = s.extraMeterAmounts(ctx, inv.MemberID, inv.PeriodStart, inv.PeriodEnd, energyPriceCt)
+		extraMeterLines, extraMeterTotal, _ = s.extraMeterAmounts(ctx, inv.MemberID, periodStart, periodEnd, energyPriceCt)
 	}
-	// Servicegebühr pro kWh — same best-effort caveat: uses the flat current EEG rate,
-	// not any member Individualtarif override that may have applied at billing time.
-	serviceFeeBezugTotal := consumptionKwh * eeg.ServicegebuehrBezugCtKwh / 100
-	serviceFeeEinspeisungTotal := generationKwh * eeg.ServicegebuehrEinspeisungCtKwh / 100
-	feeTotal := (eeg.MeterFeeEur+eeg.ParticipationFeeEur)*float64(regenFeeMonths) + zpGebuehrTotal + extraMeterTotal + serviceFeeBezugTotal + serviceFeeEinspeisungTotal
+	// Servicegebühr pro kWh — rate resolved above (current tariff state, best effort).
+	serviceFeeBezugTotal := consumptionKwh * serviceFeeBezugRate / 100
+	serviceFeeEinspeisungTotal := generationKwh * serviceFeeEinspeisungRate / 100
+	feeTotal := (meterFee+participationFee)*float64(regenFeeMonths) + zpGebuehrTotal + extraMeterTotal + serviceFeeBezugTotal + serviceFeeEinspeisungTotal
 	energyOnlyNet := consumptionNet - feeTotal
 	if energyOnlyNet < 0 {
 		energyOnlyNet = consumptionNet
+	}
+	// Displayed ct/kWh = energy only (the earlier estimate above still contained the fees).
+	if consumptionKwh > 0 {
+		energyPriceCt = energyOnlyNet / consumptionKwh * 100
+	}
+
+	// Monthly line items for multi-month invoices (without them the Monatsabrechnung of a
+	// quarterly invoice shows 0 kWh / 0 €). Credit notes keep their single-month layout.
+	var monthlyItems []invoice.MonthlyKwh
+	if inv.DocumentType != "credit_note" && regenFeeMonthsSpan(periodStart, periodEnd) > 1 {
+		monthlyItems = s.regenMonthlyItems(ctx, inv.MemberID, priceTariff, eeg, periodStart, periodEnd, consumptionKwh, generationKwh, energyOnlyNet, generationNet)
 	}
 
 	vatOpts := invoice.VATOptions{
@@ -1458,18 +1546,19 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 		ConsumptionMeterPointKwh:   consumptionMPs,
 		GenerationMeterPointKwh:    generationMPs,
 		EnergyNet:                  energyOnlyNet,
-		MeterFeeEur:                eeg.MeterFeeEur,
-		ParticipationFeeEur:        eeg.ParticipationFeeEur,
+		MonthlyLineItems:           monthlyItems,
+		MeterFeeEur:                meterFee,
+		ParticipationFeeEur:        participationFee,
 		FeeMonths:                  regenFeeMonths,
-		ZaehlpunktsGebuehrEur:      eeg.ZaehlpunktsGebuehrEur,
+		ZaehlpunktsGebuehrEur:      zpGebuehr,
 		ZaehlpunktsGebuehrCount:    activeZPCount,
 		ZaehlpunktsGebuehrTotal:    zpGebuehrTotal,
 		ExtraMeterLines:            extraMeterLines,
 		ServiceFeeBezugKwh:         consumptionKwh,
-		ServiceFeeBezugCtKwh:       eeg.ServicegebuehrBezugCtKwh,
+		ServiceFeeBezugCtKwh:       serviceFeeBezugRate,
 		ServiceFeeBezugTotal:       serviceFeeBezugTotal,
 		ServiceFeeEinspeisungKwh:   generationKwh,
-		ServiceFeeEinspeisungCtKwh: eeg.ServicegebuehrEinspeisungCtKwh,
+		ServiceFeeEinspeisungCtKwh: serviceFeeEinspeisungRate,
 		ServiceFeeEinspeisungTotal: serviceFeeEinspeisungTotal,
 	}
 
@@ -1495,8 +1584,8 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 			pdfData, err = invoice.GenerateCreditNotePDF(inv, eeg, member, producerPriceCt, generationKwh, generationMPs, nil, chartHistory, 0)
 		}
 	} else if individuell {
-		energyRows := s.energyPeriodRows(ctx, inv.MemberID, inv.PeriodStart, inv.PeriodEnd)
-		generationRows := s.generationPeriodRows(ctx, inv.MemberID, inv.PeriodStart, inv.PeriodEnd)
+		energyRows := s.energyPeriodRows(ctx, inv.MemberID, periodStart, periodEnd)
+		generationRows := s.generationPeriodRows(ctx, inv.MemberID, periodStart, periodEnd)
 		pdfData, err = invoice.GeneratePDFThemed(inv, eeg, member, vatOpts, chartHistory, energyRows, generationRows, invoice.ThemeFromEEG(eeg))
 	} else {
 		pdfData, err = invoice.GeneratePDF(inv, eeg, member, vatOpts, chartHistory)
@@ -1513,6 +1602,79 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 	}
 
 	return pdfData, nil
+}
+
+
+func regenFeeMonthsSpan(start, end time.Time) int { return calendarMonthsSpanned(start, end) }
+
+// regenMonthlyItems rebuilds the per-month Bezug/Einspeisung line items for a regenerated
+// multi-month invoice. kWh are the stored billed totals split by each month's share of the
+// readings; prices come from the member's tariff (time-of-use) like RunBilling and are then
+// scaled so the rows add up exactly to the stored energy amounts (energyNet / generationNet).
+func (s *Service) regenMonthlyItems(ctx context.Context, memberID uuid.UUID, priceTariff *domain.TariffSchedule, eeg *domain.EEG, start, end time.Time, consKwh, genKwh, energyNet, generationNet float64) []invoice.MonthlyKwh {
+	raw, err := s.readingRepo.MonthlySummaryForMember(ctx, memberID, start, end)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var totC, totG float64
+	for _, m := range raw {
+		totC += m.ConsumptionKwh
+		totG += m.GenerationKwh
+	}
+	items := make([]invoice.MonthlyKwh, 0, len(raw))
+	for _, m := range raw {
+		monthStart := time.Date(m.Month.Year(), m.Month.Month(), 1, 0, 0, 0, 0, viennaLoc)
+		monthEnd := monthStart.AddDate(0, 1, 0)
+		if monthStart.Before(start) {
+			monthStart = start
+		}
+		if exclEnd := end.Add(time.Second); monthEnd.After(exclEnd) {
+			monthEnd = exclEnd
+		}
+		cPrice, gPrice := eeg.EnergyPrice, eeg.ProducerPrice
+		if priceTariff != nil && len(priceTariff.Entries) > 0 {
+			if tou, terr := s.readingRepo.SumTOUForMember(ctx, priceTariff.ID, memberID, monthStart, monthEnd); terr == nil {
+				consEur, genEur := tou.ConsumptionEur, tou.GenerationEur
+				if unc := m.ConsumptionKwh - tou.CoveredConsumptionKwh; unc > 0 {
+					consEur += unc * eeg.EnergyPrice / 100
+				}
+				if unc := m.GenerationKwh - tou.CoveredGenerationKwh; unc > 0 {
+					genEur += unc * eeg.ProducerPrice / 100
+				}
+				if m.ConsumptionKwh > 0 {
+					cPrice = consEur / m.ConsumptionKwh * 100
+				}
+				if m.GenerationKwh > 0 {
+					gPrice = genEur / m.GenerationKwh * 100
+				}
+			} else {
+				cPrice, gPrice = tariffWeightedPrice(priceTariff.Entries, monthStart, monthEnd, eeg.EnergyPrice, eeg.ProducerPrice)
+			}
+		}
+		it := invoice.MonthlyKwh{Month: m.Month, EnergyPriceCt: cPrice, ProducerPriceCt: gPrice}
+		if totC > 0 {
+			it.ConsumptionKwh = m.ConsumptionKwh * consKwh / totC
+		}
+		if totG > 0 {
+			it.GenerationKwh = m.GenerationKwh * genKwh / totG
+		}
+		items = append(items, it)
+	}
+	// Scale prices so the rows reproduce the stored amounts.
+	var sumC, sumG float64
+	for _, it := range items {
+		sumC += it.ConsumptionKwh * it.EnergyPriceCt / 100
+		sumG += it.GenerationKwh * it.ProducerPriceCt / 100
+	}
+	for i := range items {
+		if sumC > 0 && energyNet > 0 {
+			items[i].EnergyPriceCt *= energyNet / sumC
+		}
+		if sumG > 0 && generationNet > 0 {
+			items[i].ProducerPriceCt *= generationNet / sumG
+		}
+	}
+	return items
 }
 
 // calendarMonthsSpanned returns how many Vienna calendar months the period

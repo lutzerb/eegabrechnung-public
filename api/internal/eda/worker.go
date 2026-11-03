@@ -1368,6 +1368,22 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 	case "AUFHEBUNG_CCMS_OK":
 		// CM_REV_SP confirmed — consent revocation acknowledged by NB.
 		newStatus = "completed"
+	case "ANTWORT_CCMS":
+		// The Netzbetreiber's answer to our CM_REV_SP (AUFHEBUNG_CCMS). Code 176
+		// "Zustimmung erfolgreich entzogen" is the final success answer (first seen
+		// 2026-11-03, evn netz); AUFHEBUNG_CCMS_OK above has never been observed.
+		if proc.ProcessType != "CM_REV_SP" {
+			w.log.Info("CMNotification: ANTWORT_CCMS for non-revoke process, ignored",
+				"process_type", proc.ProcessType, "conversation_id", result.ConversationID)
+			return proc.EegID, nil
+		}
+		if !revokeAnswerSucceeded(result.ResponseCodes) {
+			w.log.Warn("CMNotification: ANTWORT_CCMS without success code — process left unchanged",
+				"conversation_id", result.ConversationID, "response_codes", result.ResponseCodes)
+			w.notifyUnknownProcessAnswer(ctx, proc, "CMNotification", result.MessageCode, result.ResponseCodes)
+			return proc.EegID, nil
+		}
+		newStatus = "completed"
 	case "AUFHEBUNG_CCMS_ABGEL":
 		// CM_REV_SP rejected by NB.
 		newStatus = "rejected"
@@ -1429,7 +1445,7 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 		"new_status", newStatus,
 	)
 
-	// Post-confirmation actions for CM_REV_SP (AUFHEBUNG_CCMS_OK).
+	// Post-confirmation actions for CM_REV_SP (AUFHEBUNG_CCMS_OK / ANTWORT_CCMS code 176).
 	if newStatus == "completed" && proc.ProcessType == "CM_REV_SP" &&
 		proc.MeterPointID != nil && *proc.MeterPointID != uuid.Nil &&
 		proc.ValidFrom != nil {
@@ -1449,6 +1465,17 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 	}
 
 	return proc.EegID, nil
+}
+
+// revokeAnswerSucceeded reports whether the response codes of an ANTWORT_CCMS
+// contain 176 ("Zustimmung erfolgreich entzogen").
+func revokeAnswerSucceeded(codes []string) bool {
+	for _, c := range codes {
+		if strings.TrimSpace(c) == "176" {
+			return true
+		}
+	}
+	return false
 }
 
 // abortProcess handles ABBRUCH_ECON (and other ABBRUCH_* codes): the Netzbetreiber aborted a

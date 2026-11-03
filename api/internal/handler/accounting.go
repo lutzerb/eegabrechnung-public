@@ -16,6 +16,7 @@ import (
 	"github.com/lutzerb/eegabrechnung/internal/domain"
 	"github.com/lutzerb/eegabrechnung/internal/repository"
 	"github.com/xuri/excelize/v2"
+	"golang.org/x/text/encoding/charmap"
 )
 
 type AccountingHandler struct {
@@ -126,7 +127,20 @@ func (h *AccountingHandler) Export(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		filename := fmt.Sprintf("buchungen_%s_%s.csv", from.Format("2006-01"), to.Format("2006-01"))
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		// DATEV EXTF expects Windows-1252 (ANSI); Excel also misreads BOM-less UTF-8 umlauts.
+		if enc, encErr := charmap.Windows1252.NewEncoder().Bytes(data); encErr == nil {
+			data = enc
+		} else {
+			// unmappable characters: replace instead of failing the whole export
+			data = []byte(strings.Map(func(r rune) rune {
+				if _, ok := charmap.Windows1252.EncodeRune(r); ok {
+					return r
+				}
+				return '?'
+			}, string(data)))
+			data, _ = charmap.Windows1252.NewEncoder().Bytes(data)
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=windows-1252")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 		w.Write(data)
 	default: // xlsx
@@ -392,8 +406,8 @@ func generateDatevExport(eeg *domain.EEG, rows []accountingRow, from, to time.Ti
 			buSchluessel,
 			belegdatum,
 			belegfeld1,
-			"",            // Belegfeld 2
-			"",            // Skonto
+			"", // Belegfeld 2
+			"", // Skonto
 			buchungstext,
 		}
 		w.Write(record)

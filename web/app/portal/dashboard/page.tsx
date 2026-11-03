@@ -46,6 +46,7 @@ export default async function PortalDashboardPage() {
       hasPassword={meData.has_password === true}
       referral={referralData}
       loadPeaksEnabled={loadPeakSettings?.enabled === true}
+      loadPeakInfoUrl={typeof loadPeakSettings?.info_url === "string" ? loadPeakSettings.info_url : ""}
     />
   );
 }

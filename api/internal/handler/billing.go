@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -661,6 +662,7 @@ func (h *BillingHandler) ListInvoicesByRun(w http.ResponseWriter, r *http.Reques
 //	@Failure		400		{object}	object	"Ungültige ID"
 //	@Failure		500		{object}	object	"Interner Fehler"
 //	@Security		BearerAuth
+//	@Param			body	body		object	false	"Optional: {\"note\": \"Anmerkung, die in jede E-Mail eingefügt wird\"}"
 //	@Router			/eegs/{eegID}/billing/runs/{runID}/send-all [post]
 func (h *BillingHandler) SendAllInvoices(w http.ResponseWriter, r *http.Request) {
 	_, eeg, ok := requireEEGAccess(w, r, h.eegRepo)
@@ -684,13 +686,125 @@ func (h *BillingHandler) SendAllInvoices(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	result, err := h.billingSvc.SendAll(r.Context(), eeg.ID, billingRunID)
+	// Optional body {"note": "..."}: one-off remark inserted into every mail of this send.
+	var req struct {
+		Note string `json:"note"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && err != io.EOF {
+			jsonError(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+	}
+	if len([]rune(req.Note)) > maxSendNoteRunes {
+		jsonError(w, "note too long", http.StatusBadRequest)
+		return
+	}
+
+	result, err := h.billingSvc.SendAll(r.Context(), eeg.ID, billingRunID, req.Note)
 	if err != nil {
 		jsonError(w, "send all failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	jsonOK(w, result)
+}
+
+const maxSendNoteRunes = 2000
+
+// SendPreview godoc
+//
+//	@Summary		Vorschau der Versand-E-Mail
+//	@Description	Rendert Betreff und Text der Rechnungs-E-Mail für eine Rechnung des Laufs inklusive optionaler Anmerkung, ohne etwas zu versenden. Ohne invoice_id wird die erste versendbare Rechnung verwendet.
+//	@Tags			Abrechnung
+//	@Accept			json
+//	@Produce		json
+//	@Param			eegID	path		string	true	"EEG ID (UUID)"
+//	@Param			runID	path		string	true	"Abrechnungslauf-ID (UUID)"
+//	@Success		200		{object}	object	"Betreff, Text, Empfänger, Auswahlliste"
+//	@Failure		400		{object}	object	"Ungültige Eingabe"
+//	@Failure		404		{object}	object	"Lauf nicht gefunden oder keine versendbare Rechnung"
+//	@Security		BearerAuth
+//	@Router			/eegs/{eegID}/billing/runs/{runID}/send-preview [post]
+func (h *BillingHandler) SendPreview(w http.ResponseWriter, r *http.Request) {
+	_, eeg, ok := requireEEGAccess(w, r, h.eegRepo)
+	if !ok {
+		return
+	}
+	runID, err := uuid.Parse(chi.URLParam(r, "runID"))
+	if err != nil {
+		jsonError(w, "invalid billing run ID", http.StatusBadRequest)
+		return
+	}
+	run, err := h.billingRunRepo.GetByID(r.Context(), runID)
+	if err != nil || run.EegID != eeg.ID {
+		jsonError(w, "billing run not found", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		Note      string `json:"note"`
+		InvoiceID string `json:"invoice_id"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && err != io.EOF {
+			jsonError(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+	}
+	if len([]rune(req.Note)) > maxSendNoteRunes {
+		jsonError(w, "note too long", http.StatusBadRequest)
+		return
+	}
+	invoices, err := h.invoiceRepo.ListByBillingRun(r.Context(), runID)
+	if err != nil {
+		jsonError(w, "failed to list invoices", http.StatusInternalServerError)
+		return
+	}
+
+	// Same selection criteria as billing.Service.SendAll.
+	type candidate struct {
+		InvoiceID  string `json:"invoice_id"`
+		MemberName string `json:"member_name"`
+	}
+	var candidates []candidate
+	var chosen *domain.Invoice
+	var chosenMember *domain.Member
+	for i := range invoices {
+		inv := &invoices[i]
+		if (inv.Status != "draft" && inv.Status != "pending") || inv.PdfPath == "" {
+			continue
+		}
+		member, err := h.memberRepo.GetByID(r.Context(), inv.MemberID)
+		if err != nil || member.Email == "" {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			InvoiceID:  inv.ID.String(),
+			MemberName: strings.TrimSpace(member.Name1 + " " + member.Name2),
+		})
+		if chosen == nil || inv.ID.String() == req.InvoiceID {
+			chosen, chosenMember = inv, member
+		}
+	}
+	if chosen == nil {
+		jsonError(w, "no sendable invoice in this run", http.StatusNotFound)
+		return
+	}
+
+	subject, body := invoice.RenderInvoiceEmail(chosen, eeg, chosenMember, eeg.PortalBaseURL, req.Note)
+	docLabel := "Rechnung"
+	if chosen.DocumentType == "credit_note" {
+		docLabel = "Gutschrift"
+	}
+	jsonOK(w, map[string]any{
+		"subject":     subject,
+		"body":        body,
+		"to":          chosenMember.Email,
+		"member_name": strings.TrimSpace(chosenMember.Name1 + " " + chosenMember.Name2),
+		"invoice_id":  chosen.ID.String(),
+		"attachment":  fmt.Sprintf("%s_%s.pdf", docLabel, chosen.ID.String()[:8]),
+		"candidates":  candidates,
+	})
 }
 
 // ResendInvoice godoc

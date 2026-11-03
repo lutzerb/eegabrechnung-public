@@ -197,3 +197,12 @@ func TestBackoffDuration_IncreasesWithRetryCountAndStaysWithinJitterBounds(t *te
 		}
 	}
 }
+
+func TestRevokeAnswerSucceeded(t *testing.T) {
+	if !revokeAnswerSucceeded([]string{"176"}) || !revokeAnswerSucceeded([]string{"175", " 176"}) {
+		t.Fatal("176 must count as success")
+	}
+	if revokeAnswerSucceeded(nil) || revokeAnswerSucceeded([]string{"177"}) {
+		t.Fatal("other codes must not count as success")
+	}
+}

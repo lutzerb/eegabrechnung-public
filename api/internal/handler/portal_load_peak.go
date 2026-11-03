@@ -355,7 +355,8 @@ func (h *MemberPortalHandler) GetLoadPeakDetail(w http.ResponseWriter, r *http.R
 }
 
 // GetLoadPeakSettings handles GET /api/v1/public/portal/load-peaks/settings →
-// {"enabled": bool}. Cheap check for the dashboard whether to show the tab.
+// {"enabled": bool, "info_url": string}. Cheap check for the dashboard whether to show
+// the tab; info_url is the optional explanation link (eegs.load_peak_info_url).
 func (h *MemberPortalHandler) GetLoadPeakSettings(w http.ResponseWriter, r *http.Request) {
 	_, eegID, ok := h.portalAuth(r)
 	if !ok {
@@ -367,7 +368,11 @@ func (h *MemberPortalHandler) GetLoadPeakSettings(w http.ResponseWriter, r *http
 		jsonError(w, "query error", http.StatusInternalServerError)
 		return
 	}
-	writeLoadPeak(w, map[string]any{"enabled": enabled})
+	infoURL := ""
+	if enabled {
+		infoURL, _ = h.eegRepo.LoadPeakInfoURL(r.Context(), eegID)
+	}
+	writeLoadPeak(w, map[string]any{"enabled": enabled, "info_url": infoURL})
 }
 
 // loadPeakPortalEnabled writes 404 (or 500) and returns false when the EEG doesn't

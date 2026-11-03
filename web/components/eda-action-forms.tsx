@@ -299,7 +299,7 @@ function AnmeldungOnlineForm({
           <input
             type="number"
             step="0.01"
-            min="0.01"
+            min="1"
             max="100"
             value={factor}
             onChange={(e) => setFactor(e.target.value)}

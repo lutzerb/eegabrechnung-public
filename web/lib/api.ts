@@ -627,6 +627,91 @@ export async function updateMeterPointAnlage(
   });
 }
 
+// Now-Cast-Freigabe: Mindestgröße der EEG (letzte 30 Tage) und angenommene Texte
+// (Freigabe der Gemeinschaftsdaten, AV-Vertrag). Annehmen und Widerrufen nur für Admins.
+export interface NowcastRichtung {
+  mitglieder: number;
+  summe_kwh: number;
+  max_anteil: number;
+  erfuellt: boolean;
+}
+
+export interface NowcastMindestgroesse {
+  von: string;
+  bis: string;
+  bezug: NowcastRichtung;
+  einspeisung: NowcastRichtung;
+  mindest_mitglieder: number;
+  max_anteil_grenze: number;
+  erfuellt: boolean;
+}
+
+export interface NowcastText {
+  art: "freigabe" | "avv";
+  fassung: string;
+  inhalt: string;
+  pruefsumme: string;
+}
+
+export interface NowcastAnnahme {
+  id: string;
+  art: "freigabe" | "avv";
+  fassung: string;
+  pruefsumme: string;
+  eeg_bezeichnung: string;
+  angenommen_name: string;
+  angenommen_funktion: string;
+  angenommen_am: string;
+  ende_am?: string;
+  ende_grund?: "widerruf" | "neue_fassung";
+  ende_name?: string;
+}
+
+export interface NowcastTextStatus {
+  text: NowcastText;
+  laufend: NowcastAnnahme | null;
+  aktuell: boolean;
+}
+
+export interface NowcastFreigabeStatus {
+  mindestgroesse: NowcastMindestgroesse;
+  standort_gesetzt: boolean;
+  freigabe: NowcastTextStatus;
+  avv: NowcastTextStatus;
+  avv_erforderlich: boolean;
+  uebermittlung_erlaubt: boolean;
+  historie: NowcastAnnahme[];
+}
+
+export interface NowcastAnnahmeRequest {
+  art: "freigabe" | "avv";
+  fassung: string;
+  pruefsumme: string;
+  name: string;
+  funktion: string;
+  vertretung_bestaetigt: boolean;
+  verantwortung_bestaetigt: boolean;
+}
+
+export async function getNowcastFreigabe(token: string, eegId: string): Promise<NowcastFreigabeStatus> {
+  return apiFetch<NowcastFreigabeStatus>(`/eegs/${eegId}/nowcast/freigabe`, token);
+}
+
+export async function annehmenNowcastText(
+  token: string,
+  eegId: string,
+  annahme: NowcastAnnahmeRequest,
+): Promise<NowcastFreigabeStatus> {
+  return apiFetch<NowcastFreigabeStatus>(`/eegs/${eegId}/nowcast/freigabe`, token, {
+    method: "POST",
+    body: JSON.stringify(annahme),
+  });
+}
+
+export async function widerrufenNowcastFreigabe(token: string, eegId: string): Promise<NowcastFreigabeStatus> {
+  return apiFetch<NowcastFreigabeStatus>(`/eegs/${eegId}/nowcast/freigabe`, token, { method: "DELETE" });
+}
+
 export async function getEEG(token: string, eegId: string): Promise<EEG> {
   return apiFetch<EEG>(`/eegs/${eegId}`, token);
 }
@@ -1150,12 +1235,13 @@ export async function sendAllInvoices(
 export async function sendAllInvoicesByRun(
   token: string,
   eegId: string,
-  runId: string
+  runId: string,
+  note?: string
 ): Promise<SendAllResult> {
   return apiFetch<SendAllResult>(
     `/eegs/${eegId}/billing/runs/${runId}/send-all`,
     token,
-    { method: "POST" }
+    { method: "POST", body: JSON.stringify({ note: note ?? "" }) }
   );
 }
 
@@ -1641,13 +1727,20 @@ export async function setTariffEntries(
 }
 
 // Lastspitze: per-EEG switch for the member-portal tab (eegs.load_peak_portal_enabled).
-export async function getLoadPeakSettings(token: string, eegId: string): Promise<{ enabled: boolean }> {
-  return apiFetch<{ enabled: boolean }>(`/eegs/${eegId}/load-peaks/settings`, token);
+// info_url: optional explanation link in the portal's "Lastspitze" tab, "" = none.
+export interface LoadPeakSettings {
+  enabled: boolean;
+  info_url?: string;
 }
 
-export async function updateLoadPeakSettings(token: string, eegId: string, enabled: boolean): Promise<{ enabled: boolean }> {
-  return apiFetch<{ enabled: boolean }>(`/eegs/${eegId}/load-peaks/settings`, token, {
+export async function getLoadPeakSettings(token: string, eegId: string): Promise<LoadPeakSettings> {
+  return apiFetch<LoadPeakSettings>(`/eegs/${eegId}/load-peaks/settings`, token);
+}
+
+// infoUrl undefined = keep the stored link.
+export async function updateLoadPeakSettings(token: string, eegId: string, enabled: boolean, infoUrl?: string): Promise<LoadPeakSettings> {
+  return apiFetch<LoadPeakSettings>(`/eegs/${eegId}/load-peaks/settings`, token, {
     method: "PUT",
-    body: JSON.stringify({ enabled }),
+    body: JSON.stringify(infoUrl === undefined ? { enabled } : { enabled, info_url: infoUrl }),
   });
 }

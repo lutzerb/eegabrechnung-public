@@ -775,3 +775,57 @@ func (h *MemberHandler) BulkAssignKundenkonto(w http.ResponseWriter, r *http.Req
 	}
 	jsonOK(w, map[string]any{"assigned": assigned, "assigned_count": len(assigned)})
 }
+
+// bulkTariffPlanRequest: tariff_schedule_id is required (uuid, or null = back to
+// Standardtarif). Either member_ids or all=true must be given, so an empty body
+// can never reassign the whole EEG by accident.
+type bulkTariffPlanRequest struct {
+	TariffScheduleID optionalUUID `json:"tariff_schedule_id"`
+	MemberIDs        []uuid.UUID  `json:"member_ids"`
+	All              bool         `json:"all"`
+}
+
+// BulkAssignTariffPlan godoc
+//
+//	@Summary		Bulk-assign a tariff plan
+//	@Description	Assigns an active EEG-wide tariff plan (or null = Standardtarif) to the given members, or to all members of the EEG when all=true. Admin only.
+//	@Tags			Mitglieder
+//	@Accept			json
+//	@Produce		json
+//	@Param			eegID	path	string					true	"EEG UUID"
+//	@Param			body	body	bulkTariffPlanRequest	true	"tariff_schedule_id plus member_ids or all"
+//	@Success		200	{object}	map[string]interface{}
+//	@Security		BearerAuth
+//	@Router			/eegs/{eegID}/members/bulk-tariff-plan [post]
+func (h *MemberHandler) BulkAssignTariffPlan(w http.ResponseWriter, r *http.Request) {
+	_, eeg, ok := requireAdminEEGAccess(w, r, h.eegRepo)
+	if !ok {
+		return
+	}
+	var req bulkTariffPlanRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if !req.TariffScheduleID.Set {
+		jsonError(w, "tariff_schedule_id is required (uuid or null)", http.StatusBadRequest)
+		return
+	}
+	if len(req.MemberIDs) == 0 && !req.All {
+		jsonError(w, "member_ids or all=true is required", http.StatusBadRequest)
+		return
+	}
+	if !h.validateTariffAssignment(w, r, eeg.ID, req.TariffScheduleID.Value) {
+		return
+	}
+	ids := req.MemberIDs
+	if req.All {
+		ids = nil
+	}
+	n, err := h.memberRepo.BulkAssignTariffPlan(r.Context(), eeg.ID, req.TariffScheduleID.Value, ids)
+	if err != nil {
+		jsonError(w, "failed to assign tariff plan", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]any{"updated_count": n})
+}

@@ -11,8 +11,7 @@ const DEFAULT_SUBJECT = "Ihre {{dokumenttyp}} – {{eeg_name}} – {{zeitraum}}"
 
 const DEFAULT_BODY = `Sehr geehrte/r {{name}},
 
-anbei erhalten Sie Ihre {{dokumenttyp}} für den Abrechnungszeitraum
-{{zeitraum}}.
+anbei erhalten Sie Ihre {{dokumenttyp}} für den Abrechnungszeitraum {{zeitraum}}.
 
 Energiegemeinschaft:  {{eeg_name}}
 Mitgliedsnummer:      {{mitglieds_nr}}
@@ -35,7 +34,7 @@ const PLACEHOLDERS = [
   "{{name}}", "{{vorname}}", "{{nachname}}", "{{mitglieds_nr}}", "{{eeg_name}}",
   "{{dokumenttyp}}", "{{rechnungsnummer}}", "{{zeitraum}}", "{{zeitraum_von}}", "{{zeitraum_bis}}",
   "{{betrag}}", "{{bezug_kwh}}", "{{einspeisung_kwh}}", "{{bezug_zeile}}", "{{einspeisung_zeile}}",
-  "{{gesamtbetrag_zeile}}", "{{zahlungshinweis}}", "{{portal_link}}",
+  "{{gesamtbetrag_zeile}}", "{{zahlungshinweis}}", "{{portal_link}}", "{{anmerkung}}",
 ];
 
 const inputClass =
@@ -100,7 +99,9 @@ export default function InvoiceEmailTextFields({ initialSubject, initialBody }: 
             Zeilenumbruch — sie verschwinden komplett, wenn die jeweilige Menge 0 ist (wie im Standardtext
             verwendet). {"{{bezug_kwh}}"} / {"{{einspeisung_kwh}}"} liefern nur die reine Zahl (leer bei 0) für eigene
             Sätze. {"{{gesamtbetrag_zeile}}"} ist ebenfalls eine fertige Zeile inkl. Beschriftung und zeigt wie im
-            PDF an, ob die EEG den Betrag an das Mitglied überweist ("EEG zahlt an Sie") oder umgekehrt.
+            PDF an, ob die EEG den Betrag an das Mitglied überweist ("EEG zahlt an Sie") oder umgekehrt.{" "}
+            {"{{anmerkung}}"} ist die einmalige Anmerkung, die beim Versenden eines Abrechnungslaufs eingegeben wird
+            (leer, wenn keine eingegeben wurde); fehlt der Platzhalter, wird sie vor „Mit freundlichen Grüßen“ eingefügt.
           </p>
         </div>
       </div>

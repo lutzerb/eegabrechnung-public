@@ -1,0 +1,82 @@
+Vertrag über die Verarbeitung personenbezogener Daten im Auftrag nach Art. 28 DSGVO – Now-Cast
+Fassung 1.0 vom 28.10.2026
+
+Vertragsparteien
+Die Energiegemeinschaft, die diesen Vertrag in der EEG Abrechnung annimmt, mit Name und Anschrift laut ihren Stammdaten in der EEG Abrechnung
+– im Folgenden „Verantwortliche“ –
+und
+OwnYourData.eu – gemeinnütziger Verein zur Förderung der selbstständigen Nutzung von Daten, Michael Scherz-Straße 14, 2540 Bad Vöslau, ZVR-Zahl 789007092, UID ATU79653402, vertreten durch Dr. Christoph Fabianek, Obmann
+– im Folgenden „OYD“ –
+
+§ 1 Gegenstand und Dauer
+(1) OYD erstellt für die Verantwortliche Kurzfristprognosen („Now-Cast“) zu Erzeugung, Verbrauch und gemeinschaftlich geteilter Energie und stellt sie den Mitglieder-Apps der Verantwortlichen bereit. Dazu verarbeitet OYD die in § 2 genannten Daten, die die EEG Abrechnung im Auftrag der Verantwortlichen übermittelt.
+(2) Der Vertrag gilt ab der Annahme in der EEG Abrechnung und auf unbestimmte Zeit. Er endet mit dem Widerruf der Freigabe durch die Verantwortliche oder mit einer Kündigung durch OYD unter Einhaltung einer Frist von drei Monaten.
+
+§ 2 Zweck, Daten und betroffene Personen
+(1) Die Daten werden verarbeitet, um je Gemeinschaft ein Prognosemodell anzupassen, Prognosen für die laufende und die zwei folgenden Viertelstunden zu berechnen und deren Güte zu messen. Für andere Zwecke, insbesondere für eigene Zwecke von OYD, werden sie nicht verarbeitet.
+(2) Verarbeitet werden:
+a) Summenwerte der Gemeinschaft in 15-Minuten-Auflösung: Bezug aus der Gemeinschaft, Restbezug, Einspeisung in die Gemeinschaft und Einspeisung ins Netz, jeweils mit Zeitpunkt, Freigabestatus und Anzahl der beteiligten Zählpunkte;
+b) die Summe der installierten PV-Leistung und das Kennzeichen „Speicher vorhanden“;
+c) der Standort der Gemeinschaft für Wetterdaten auf Gemeindeebene;
+d) die daraus berechneten Modelle, Prognosen und Gütekennzahlen.
+Werte einzelner Zählpunkte, Zählpunktnummern sowie Namen, Anschriften und Kontaktdaten von Mitgliedern werden nicht übermittelt.
+(3) In kleinen Gemeinschaften lassen sich Summenwerte einzelnen Mitgliedern zuordnen, vor allem die Erzeugung, wenn es nur wenige Erzeugungsanlagen gibt. Allein aus diesem Grund werden die Daten als personenbezogen behandelt.
+(4) Betroffen sind Mitglieder der Verantwortlichen mit Verbrauchs- oder Erzeugungsanlagen.
+(5) Besondere Kategorien personenbezogener Daten nach Art. 9 DSGVO werden nicht verarbeitet.
+
+§ 3 Weisungen
+(1) OYD verarbeitet die Daten nur auf dokumentierte Weisung der Verantwortlichen, auch was eine Übermittlung in Drittländer betrifft. Das gilt nicht, soweit OYD nach Unionsrecht oder österreichischem Recht zur Verarbeitung verpflichtet ist. In diesem Fall teilt OYD der Verantwortlichen diese rechtlichen Anforderungen vor der Verarbeitung mit, sofern das betreffende Recht eine solche Mitteilung nicht verbietet.
+(2) Weisungen sind dieser Vertrag und die Einstellungen der Verantwortlichen in der EEG Abrechnung (Freigabe und Widerruf). Weitere Weisungen erteilt die Verantwortliche in Textform an christoph@ownyourdata.eu.
+(3) Hält OYD eine Weisung für datenschutzwidrig, informiert OYD die Verantwortliche unverzüglich.
+
+§ 4 Pflichten von OYD
+(1) OYD setzt nur Personen ein, die zur Vertraulichkeit verpflichtet sind oder einer gesetzlichen Verschwiegenheitspflicht unterliegen. Das Datengeheimnis nach § 6 DSG bleibt unberührt.
+(2) OYD trifft die technischen und organisatorischen Maßnahmen nach Art. 32 DSGVO gemäß Anlage 1. OYD passt sie dem Stand der Technik an, ohne das Schutzniveau zu senken.
+(3) Die Daten werden in einem Rechenzentrum in Wien verarbeitet. Außerhalb der EU bzw. des EWR werden sie nicht verarbeitet.
+(4) OYD unterstützt die Verantwortliche bei Anträgen nach Art. 15 bis 22 DSGVO. Wendet sich eine betroffene Person direkt an OYD, leitet OYD die Anfrage unverzüglich an die Verantwortliche weiter.
+(5) Bei den Pflichten nach Art. 32 bis 36 DSGVO unterstützt OYD die Verantwortliche, soweit diese Verarbeitung betroffen ist.
+(6) Verletzungen des Schutzes personenbezogener Daten meldet OYD der Verantwortlichen unverzüglich, möglichst binnen 24 Stunden nach Kenntnis, mit den Angaben nach Art. 33 Abs. 3 DSGVO, soweit diese bekannt sind.
+(7) OYD führt ein Verzeichnis nach Art. 30 Abs. 2 DSGVO.
+(8) Summenwerte werden höchstens 24 Monate gespeichert; ältere Werte löscht der Dienst automatisch.
+
+§ 5 Unterauftragsverarbeiter
+(1) Die Verantwortliche genehmigt die in Anlage 2 genannten Unterauftragsverarbeiter.
+(2) Will OYD einen Unterauftragsverarbeiter hinzuziehen oder ersetzen, kündigt OYD das mindestens 30 Tage vorher in der EEG Abrechnung oder per E-Mail an. Die Verantwortliche kann innerhalb dieser Frist widersprechen und die Freigabe widerrufen.
+(3) OYD verpflichtet jeden Unterauftragsverarbeiter vertraglich auf dieselben Datenschutzpflichten und haftet gegenüber der Verantwortlichen dafür, dass er sie einhält. Das gilt ebenso für weitere Unterauftragsverarbeiter in der Kette.
+(4) Der Abruf von Wetterdaten bei GeoSphere Austria ist keine Unterauftragsverarbeitung. Dabei werden nur Stationskennungen und Standorte auf Gemeindeebene übermittelt.
+
+§ 6 Nachweise und Kontrollen
+(1) OYD stellt der Verantwortlichen alle Informationen zur Verfügung, die zum Nachweis der Pflichten aus diesem Vertrag nötig sind.
+(2) Die Verantwortliche oder ein von ihr beauftragter, zur Verschwiegenheit verpflichteter Prüfer darf Überprüfungen einschließlich Inspektionen durchführen. Voraussetzung ist eine Ankündigung mit angemessener Frist von zwei Wochen. In der Regel finden sie höchstens einmal jährlich statt, bei begründetem Anlass auch öfter.
+
+§ 7 Ende der Verarbeitung
+(1) Mit dem Widerruf der Freigabe endet die Übermittlung sofort. OYD löscht alle Daten nach § 2 Abs. 2 binnen 30 Tagen. Datensicherungen werden spätestens nach 90 Tagen überschrieben. Auf Wunsch bestätigt OYD die Löschung in Textform.
+(2) Erteilt die Verantwortliche vor Ablauf dieser Frist eine entsprechende Weisung, gibt OYD die Daten vor der Löschung im Format CSV heraus.
+(3) Endet der Vertrag auf andere Weise, gelten Absatz 1 und 2 ebenso.
+
+§ 8 Pflichten der Verantwortlichen
+(1) Die Verantwortliche ist dafür verantwortlich, dass die Übermittlung rechtmäßig ist. Das umfasst insbesondere die Rechtsgrundlage und die Information ihrer Mitglieder nach Art. 13 und 14 DSGVO.
+(2) Stellt die Verantwortliche Fehler oder Unregelmäßigkeiten fest, informiert sie OYD unverzüglich.
+
+§ 9 Schlussbestimmungen
+(1) Der Vertrag wird elektronisch geschlossen (Art. 28 Abs. 9 DSGVO). Wer ihn annimmt, bestätigt, dass er die Verantwortliche vertreten darf. Die EEG Abrechnung protokolliert Name und Funktion dieser Person, den Zeitpunkt, die Fassung und die Prüfsumme dieses Texts.
+(2) Neue Fassungen legt OYD in der EEG Abrechnung zur Annahme vor. Bis zur Annahme ruht die Übermittlung.
+(3) In Fragen des Datenschutzes geht dieser Vertrag anderen Vereinbarungen zwischen den Parteien vor.
+(4) Es gilt österreichisches Recht unter Ausschluss der Verweisungsnormen. Ist eine Bestimmung unwirksam, bleiben die übrigen wirksam.
+
+Anlage 1 – Technische und organisatorische Maßnahmen
+- Zugriff auf den Dienst haben nur andere Dienste (EEG Abrechnung, GrünLicht-API). Sie melden sich mit OAuth Client Credentials an und sind auf die freigegebenen Gemeinschaften beschränkt. Apps und einzelne Personen greifen nicht direkt zu.
+- Daten werden nur verschlüsselt übertragen (TLS).
+- Die Daten jeder Gemeinschaft sind gekennzeichnet; jede Abfrage ist auf eine Gemeinschaft beschränkt.
+- Der Dienst nutzt eine eigene Datenbankrolle ohne Superuser-Rechte.
+- Administrativen Zugriff auf Server, Cluster und Datenbank hat nur Christoph Fabianek, persönlich über eigene Zugangsschlüssel (SSH, Kubernetes). Diese Zugriffe werden nicht gesondert protokolliert.
+- Der Dienst erhält nur Summenwerte (Datenminimierung).
+- Gelöscht wird automatisch, nach Ablauf der Speicherdauer und beim Widerruf.
+- Datensicherung: täglich und verschlüsselt; Sicherungen werden höchstens 90 Tage aufbewahrt.
+- Die gespeicherten Daten sind nicht gesondert verschlüsselt; sie sind durch die oben genannten Zugriffsbeschränkungen geschützt.
+- Betrieb auf einem Kubernetes-Cluster mit mehreren Knoten in einem Rechenzentrum in Wien. Fällt ein Server aus, wird die öffentliche Adresse automatisch umgeschaltet.
+- Container-Images werden regelmäßig aktualisiert.
+
+Anlage 2 – Unterauftragsverarbeiter
+- Christoph Fabianek, Einzelunternehmer, Michael Scherz-Straße 14, 2540 Bad Vöslau: Bereitstellung und Betrieb des Kubernetes-Clusters (Österreich)
+- netcup GmbH, Karlsruhe (beauftragt von Christoph Fabianek): Server-Hosting (Rechenzentrum Wien)

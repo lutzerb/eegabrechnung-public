@@ -105,12 +105,15 @@ interface PortalLoadPeakProps {
   overviewUrl?: string;
   detailUrl?: string; // Basis-URL, meter_point_id und month werden angehängt
   variant?: "portal" | "admin";
+  // Optionaler Erklär-Link der EEG (eegs.load_peak_info_url), nur im Portal.
+  infoUrl?: string;
 }
 
 export default function PortalLoadPeak({
   overviewUrl = "/api/portal/load-peaks",
   detailUrl = "/api/portal/load-peaks/detail",
   variant = "portal",
+  infoUrl = "",
 }: PortalLoadPeakProps = {}) {
   const isAdmin = variant === "admin";
   const [data, setData] = useState<LoadPeaks | null>(null);
@@ -194,6 +197,18 @@ export default function PortalLoadPeak({
           ? "Dieselbe Ansicht sieht das Mitglied im Portal im Tab „Lastspitze“."
           : "Hier sehen Sie Ihre Werte schon heute."}
       </p>
+      {!isAdmin && infoUrl && (
+        <p className="mt-2">
+          <a
+            href={infoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-blue-800 underline hover:text-blue-900"
+          >
+            Was die Lastspitze ab 2027 bedeutet &rsaquo;
+          </a>
+        </p>
+      )}
     </div>
   );
 

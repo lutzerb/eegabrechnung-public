@@ -1,0 +1,24 @@
+Freigabe der Gemeinschaftsdaten für den Now-Cast
+Fassung 1.0 vom 28.10.2026
+
+1. Was freigegeben wird
+Die Energiegemeinschaft erlaubt der EEG Abrechnung, folgende Daten an den Now-Cast-Dienst von OwnYourData.eu (gemeinnütziger Verein zur Förderung der selbstständigen Nutzung von Daten, ZVR-Zahl 789007092, Michael Scherz-Straße 14, 2540 Bad Vöslau, im Folgenden „OYD“) zu übermitteln:
+a) Summenwerte der Gemeinschaft in 15-Minuten-Auflösung: Bezug aus der Gemeinschaft, Restbezug, Einspeisung in die Gemeinschaft und Einspeisung ins Netz, jeweils mit Zeitpunkt, Freigabestatus und Anzahl der beteiligten Zählpunkte;
+b) die Summe der installierten PV-Leistung und das Kennzeichen „Speicher vorhanden“;
+c) den Wetterstandort der Gemeinschaft auf Gemeindeebene.
+Werte einzelner Zählpunkte, Zählpunktnummern sowie Namen, Anschriften und Kontaktdaten von Mitgliedern werden nicht übermittelt.
+
+2. Zweck
+OYD berechnet daraus Kurzfristprognosen („Now-Cast“) für die laufende und die zwei folgenden Viertelstunden und stellt sie den Mitglieder-Apps der Gemeinschaft bereit. Für andere Zwecke werden die Daten nicht verwendet.
+
+3. Verantwortung der Energiegemeinschaft
+Die Energiegemeinschaft ist dafür verantwortlich, dass sie diese Daten weitergeben darf. Das umfasst insbesondere die Rechtsgrundlage und die Information ihrer Mitglieder.
+
+4. Mindestgröße und AV-Vertrag
+Die Summenwerte gelten als ausreichend zusammengefasst, solange in jeder Richtung (Bezug und Einspeisung) mindestens 5 Mitglieder beteiligt sind und kein Mitglied mehr als 50 % der Summe dieser Richtung beiträgt. Geprüft wird täglich über die letzten 30 Tage. Ist das nicht erfüllt, lassen sich die Summen einzelnen Mitgliedern zuordnen. Dann ist zusätzlich der Vertrag über die Verarbeitung personenbezogener Daten im Auftrag mit OYD (AV-Vertrag) anzunehmen; bis dahin ruht die Übermittlung.
+
+5. Widerruf
+Die Freigabe kann jederzeit in den Einstellungen der EEG Abrechnung widerrufen werden. Die Übermittlung endet dann sofort. OYD löscht die übermittelten Daten binnen 30 Tagen.
+
+6. Annahme
+Wer die Freigabe erteilt, bestätigt, die Energiegemeinschaft vertreten zu dürfen. Die EEG Abrechnung protokolliert Name und Funktion dieser Person, den Zeitpunkt, die Fassung und die Prüfsumme dieses Texts. Neue Fassungen werden in der EEG Abrechnung zur Annahme vorgelegt; bis zur Annahme ruht die Übermittlung.

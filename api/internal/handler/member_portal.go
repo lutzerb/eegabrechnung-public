@@ -855,8 +855,8 @@ func (h *MemberPortalHandler) ChangeParticipationFactor(w http.ResponseWriter, r
 		jsonError(w, "zaehlpunkt is required", http.StatusBadRequest)
 		return
 	}
-	if req.ParticipationFactor <= 0 || req.ParticipationFactor > 100 {
-		jsonError(w, "participation_factor muss zwischen 0 und 100 liegen", http.StatusBadRequest)
+	if req.ParticipationFactor < 1 || req.ParticipationFactor > 100 {
+		jsonError(w, "participation_factor muss zwischen 1 und 100 liegen", http.StatusBadRequest)
 		return
 	}
 

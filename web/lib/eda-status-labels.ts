@@ -45,6 +45,8 @@ export const EDA_MESSAGE_TYPE_LABELS: Record<string, string> = {
   ZUSTIMMUNG_ECON:  "Zustimmung",
   ABLEHNUNG_ECON:   "Ablehnung",
   ANTWORT_ECON:     "Zwischenbestätigung",
+  ANTWORT_CCMS:     "Widerruf: Zwischenbestätigung",
+  AUFHEBUNG_CCMS_ABGEL: "Widerruf abgelehnt",
   ABSCHLUSS_ECON:   "Abschluss",
   SENDEN_ECP:       "Zählpunktliste",
   ERSTE_ANM:        "Erst-Bestätigung",

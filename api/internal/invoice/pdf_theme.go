@@ -77,8 +77,9 @@ func newThemedPDF(theme InvoiceTheme) *fpdf.Fpdf {
 	return pdf
 }
 
-// setThemedPageFooter registers a real per-page footer via fpdf's SetFooterFunc
-// when eeg.InvoiceFooterMode == "page" — it is then repeated at a fixed position
+// setThemedPageFooter registers the per-page footer via fpdf's SetFooterFunc: always
+// the "Seite x/y" page number, plus — when eeg.InvoiceFooterMode == "page" — the
+// footer text, which is then repeated at a fixed position
 // at the bottom of every page instead of being drawn once inline after the
 // content. Must be called before the first AddPage() so it also applies to page 1
 // (fpdf calls the footer func automatically on every AddPage()/Close()). When the
@@ -87,14 +88,21 @@ func newThemedPDF(theme InvoiceTheme) *fpdf.Fpdf {
 // the "── Footer ──" blocks in GeneratePDFThemed / GenerateCreditNotePDFThemed /
 // GenerateStornorechnungThemed).
 func setThemedPageFooter(pdf *fpdf.Fpdf, eeg *domain.EEG, theme InvoiceTheme) {
-	if eeg.InvoiceFooterText == "" || eeg.InvoiceFooterMode != "page" {
-		return
-	}
+	pdf.AliasNbPages("")
+	pageFooter := eeg.InvoiceFooterText != "" && eeg.InvoiceFooterMode == "page"
 	pdf.SetFooterFunc(func() {
-		pdf.SetY(-15)
+		if pageFooter {
+			pdf.SetY(-15)
+			pdf.SetFont("Theme", "", theme.size(-2))
+			pdf.SetTextColor(128, 128, 128)
+			pdf.CellFormat(0, theme.h(6), eeg.InvoiceFooterText, "", 0, "C", false, 0, "")
+		}
+		// "Seite 1/2" — bottom right, below the footer text so the two never overlap.
+		pdf.SetY(-10)
 		pdf.SetFont("Theme", "", theme.size(-2))
 		pdf.SetTextColor(128, 128, 128)
-		pdf.CellFormat(0, theme.h(6), eeg.InvoiceFooterText, "", 0, "C", false, 0, "")
+		pdf.CellFormat(0, theme.h(5), fmt.Sprintf("Seite %d/{nb}", pdf.PageNo()), "", 0, "R", false, 0, "")
+		pdf.SetTextColor(0, 0, 0)
 	})
 }
 
@@ -128,9 +136,8 @@ type InvoiceTheme struct {
 	// type's built-in default" (see drawBarChartThemed/drawPercentBarChartThemed).
 	ChartTitle string
 	// Per-segment colors (RGB) for the percentage chart variant only
-	// (drawPercentBarChartThemed) — the absolute chart (drawBarChartThemed) keeps
-	// its own fixed blue/green so switching invoice_chart_type never silently
-	// changes its established look for existing EEGs.
+	// (drawPercentBarChartThemed); the absolute chart (drawBarChartThemed) uses only
+	// the two Community colors (see absoluteChartColors).
 	ChartColorCommunityBezug       [3]int
 	ChartColorNetzbezug            [3]int
 	ChartColorCommunityEinspeisung [3]int
@@ -545,7 +552,7 @@ func ensurePageSpace(pdf *fpdf.Fpdf, needed float64) {
 // pageBreakTrigger returns the Y coordinate beyond which content no longer
 // fits above the bottom margin on the current page.
 func pageBreakTrigger(pdf *fpdf.Fpdf) float64 {
-	pageH, _ := pdf.GetPageSize()
+	_, pageH := pdf.GetPageSize() // GetPageSize returns (width, height)
 	_, _, _, bottomMargin := pdf.GetMargins()
 	return pageH - bottomMargin
 }
@@ -1128,6 +1135,18 @@ func drawMpSubRowThemed(pdf *fpdf.Fpdf, theme InvoiceTheme, mps []MeterPointKwh)
 	pdf.SetTextColor(0, 0, 0)
 }
 
+// absoluteChartColors returns the Bezug/Einspeisung bar colors of the absolute
+// chart: the configured "Community-Anteil (Bezug/Einspeisung)" colors. Because
+// both default to the same green (which would make the two bars of a prosumer
+// indistinguishable), identical colors fall back to the legacy blue Bezug bar.
+func absoluteChartColors(theme InvoiceTheme) (bezug, einsp [3]int) {
+	bezug, einsp = theme.ChartColorCommunityBezug, theme.ChartColorCommunityEinspeisung
+	if bezug == einsp {
+		bezug = [3]int{59, 130, 246}
+	}
+	return
+}
+
 // drawBarChartThemed is drawBarChart's (pdf.go) theme-aware counterpart —
 // identical chart math/layout, but title/axis/month/legend/unit labels use
 // the "Theme" family (scaled off theme.BaseFontSize) instead of hardcoded
@@ -1136,6 +1155,7 @@ func drawBarChartThemed(pdf *fpdf.Fpdf, theme InvoiceTheme, data []MonthlyKwh) {
 	if len(data) == 0 {
 		return
 	}
+	bezugRGB, einspRGB := absoluteChartColors(theme)
 
 	// Ensure enough vertical space — add a page if < 52mm remain
 	_, pageH := pdf.GetPageSize()
@@ -1240,23 +1260,23 @@ func drawBarChartThemed(pdf *fpdf.Fpdf, theme InvoiceTheme, data []MonthlyKwh) {
 
 			if d.ConsumptionKwh > 0 {
 				bh := d.ConsumptionKwh / niceMax * chartH
-				pdf.SetFillColor(59, 130, 246)
+				pdf.SetFillColor(bezugRGB[0], bezugRGB[1], bezugRGB[2])
 				pdf.Rect(groupX+gap, startY+chartH-bh, bw, bh, "F")
 			}
 			if d.GenerationKwh > 0 {
 				bh := d.GenerationKwh / niceMax * chartH
-				pdf.SetFillColor(34, 197, 94)
+				pdf.SetFillColor(einspRGB[0], einspRGB[1], einspRGB[2])
 				pdf.Rect(groupX+2*gap+bw, startY+chartH-bh, bw, bh, "F")
 			}
 		} else {
 			bw := groupW - 2*gap
 			if d.ConsumptionKwh > 0 {
 				bh := d.ConsumptionKwh / niceMax * chartH
-				pdf.SetFillColor(59, 130, 246)
+				pdf.SetFillColor(bezugRGB[0], bezugRGB[1], bezugRGB[2])
 				pdf.Rect(groupX+gap, startY+chartH-bh, bw, bh, "F")
 			} else if d.GenerationKwh > 0 {
 				bh := d.GenerationKwh / niceMax * chartH
-				pdf.SetFillColor(34, 197, 94)
+				pdf.SetFillColor(einspRGB[0], einspRGB[1], einspRGB[2])
 				pdf.Rect(groupX+gap, startY+chartH-bh, bw, bh, "F")
 			}
 		}
@@ -1278,14 +1298,14 @@ func drawBarChartThemed(pdf *fpdf.Fpdf, theme InvoiceTheme, data []MonthlyKwh) {
 	pdf.SetTextColor(60, 60, 60)
 	lx := startX
 	if hasCons {
-		pdf.SetFillColor(59, 130, 246)
+		pdf.SetFillColor(bezugRGB[0], bezugRGB[1], bezugRGB[2])
 		pdf.Rect(lx, legendY, 3.5, 2.5, "F")
 		pdf.SetXY(lx+4.5, legendY-0.5)
 		pdf.CellFormat(25, 3.5, orDefault(theme.ChartLabelBezug, "Bezug (kWh)"), "", 0, "L", false, 0, "")
 		lx += 31
 	}
 	if hasGen {
-		pdf.SetFillColor(34, 197, 94)
+		pdf.SetFillColor(einspRGB[0], einspRGB[1], einspRGB[2])
 		pdf.Rect(lx, legendY, 3.5, 2.5, "F")
 		pdf.SetXY(lx+4.5, legendY-0.5)
 		pdf.CellFormat(30, 3.5, orDefault(theme.ChartLabelEinspeisung, "Einspeisung (kWh)"), "", 0, "L", false, 0, "")

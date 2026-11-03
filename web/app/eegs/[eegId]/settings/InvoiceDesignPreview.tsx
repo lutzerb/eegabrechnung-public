@@ -559,7 +559,7 @@ export default function InvoiceDesignPreview({
             <div>
               <p className="text-sm font-medium text-slate-800 mb-1">Grafikfarben</p>
               <p className="text-xs text-slate-500 mb-3">
-                Community-Anteil (Bezug/Einspeisung) wirken auf beide Grafik-Varianten; Netzbezug und
+                Community-Anteil (Bezug/Einspeisung) wirken auf beide Grafik-Varianten (bei „Absolute Werte“ als Bezug-/Einspeisung-Balken; sind beide gleich, bleibt der Bezug-Balken blau); Netzbezug und
                 Resteinspeisung nur auf die Community-Anteil-(%)-Variante.
               </p>
               <div className="grid grid-cols-2 gap-4">

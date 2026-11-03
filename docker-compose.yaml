@@ -51,6 +51,8 @@ services:
       # Nur auf "true" setzen, wenn die API AUSSCHLIESSLICH hinter einem Reverse Proxy erreichbar
       # ist, der X-Real-IP überschreibt (z. B. ingress-nginx) — sonst Rate-Limit fälschbar.
       TRUST_PROXY_IP_HEADERS: "${TRUST_PROXY_IP_HEADERS:-false}"
+      # "true" = Now-Cast-Stammdaten und -Freigabe (Einstellungen › Now-Cast) einschalten; standardmäßig aus.
+      NOWCAST_ENABLED: "${NOWCAST_ENABLED:-false}"
     volumes:
       - eegabrechnung_invoice_data:/data/invoices
       - eegabrechnung_document_data:/data/documents

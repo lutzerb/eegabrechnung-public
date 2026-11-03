@@ -68,6 +68,7 @@ const PROCESS_OPTIONS = [
   { value: "ZUSTIMMUNG_ECON", label: "Zustimmung" },
   { value: "ABLEHNUNG_ECON", label: "Ablehnung" },
   { value: "ANTWORT_ECON", label: "Zwischenbestätigung" },
+  { value: "ANTWORT_CCMS", label: "Widerruf: Zwischenbestätigung" },
   { value: "ABSCHLUSS_ECON", label: "Abschluss" },
   { value: "SENDEN_ECP", label: "Zählpunktliste" },
   { value: "ERSTE_ANM", label: "Erst-Bestätigung" },

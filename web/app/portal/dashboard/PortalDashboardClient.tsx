@@ -133,9 +133,11 @@ interface Props {
   referral: ReferralInfo | null;
   // eegs.load_peak_portal_enabled — shows the "Lastspitze" tab. Default off.
   loadPeaksEnabled?: boolean;
+  // eegs.load_peak_info_url — optional explanation link in that tab.
+  loadPeakInfoUrl?: string;
 }
 
-export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral, loadPeaksEnabled = false }: Props) {
+export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral, loadPeaksEnabled = false, loadPeakInfoUrl = "" }: Props) {
   const [activeTab, setActiveTab] = useState<"energy" | "community" | "lastspitze" | "invoices" | "downloads" | "zaehlpunkte" | "werben" | "profil">("energy");
   const showLoadPeak = loadPeaksEnabled && meterPoints.some(mp => mp.direction === "CONSUMPTION");
   const [linkCopied, setLinkCopied] = useState(false);
@@ -291,8 +293,8 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
 
   async function handleChangeFactor(zaehlpunkt: string) {
     const factor = parseFloat(newFactor);
-    if (isNaN(factor) || factor <= 0 || factor > 100) {
-      setFactorError("Bitte einen Wert zwischen 0,01 und 100 eingeben.");
+    if (isNaN(factor) || factor < 1 || factor > 100) {
+      setFactorError("Bitte einen Wert zwischen 1 und 100 eingeben.");
       return;
     }
     setFactorSubmitting(true);
@@ -696,7 +698,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
         )}
 
         {/* Lastspitze Tab */}
-        {activeTab === "lastspitze" && showLoadPeak && <PortalLoadPeak />}
+        {activeTab === "lastspitze" && showLoadPeak && <PortalLoadPeak infoUrl={loadPeakInfoUrl} />}
 
         {/* Invoices Tab */}
         {activeTab === "invoices" && (
@@ -819,11 +821,11 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
 
                   {changingFactor === mp.zaehlpunkt && (
                     <div className="mt-4 pt-4 border-t border-slate-100">
-                      <p className="text-xs text-slate-500 mb-2">Neuer Teilnahmefaktor (0,01–100%):</p>
+                      <p className="text-xs text-slate-500 mb-2">Neuer Teilnahmefaktor (1–100%):</p>
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
-                          min="0.01"
+                          min="1"
                           max="100"
                           step="0.01"
                           value={newFactor}

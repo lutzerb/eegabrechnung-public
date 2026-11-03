@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"mime/multipart"
 	"net/textproto"
 	"strings"
@@ -31,31 +32,39 @@ func InvoiceSubject(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member)
 	}
 	if eeg.InvoiceEmailSubject != "" {
 		periodRange := inv.PeriodStart.Format("02.01.2006") + " – " + inv.PeriodEnd.Format("02.01.2006")
-		return applyInvoicePlaceholders(eeg.InvoiceEmailSubject, inv, eeg, member, periodRange, inv.DocumentType == "credit_note", "")
+		return applyInvoicePlaceholders(eeg.InvoiceEmailSubject, inv, eeg, member, periodRange, inv.DocumentType == "credit_note", "", "")
 	}
 	return fmt.Sprintf("Ihre %s – %s – %s", docLabel, eeg.DisplayNameOrName(),
 		inv.PeriodStart.Format("02.01.2006")+" – "+inv.PeriodEnd.Format("02.01.2006"))
 }
 
+// RenderInvoiceEmail returns the subject and plain-text body of the invoice
+// email. note is an optional one-off remark for a single send run (see
+// insertNote); "" = none. Used by both the real send and the send preview so
+// the two cannot drift apart.
+func RenderInvoiceEmail(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, webBaseURL, note string) (subject, body string) {
+	isCredit := inv.DocumentType == "credit_note"
+	periodRange := inv.PeriodStart.Format("02.01.2006") + " – " + inv.PeriodEnd.Format("02.01.2006")
+	return InvoiceSubject(inv, eeg, member), buildPlainBody(inv, eeg, member, periodRange, isCredit, webBaseURL, note)
+}
+
 // BuildInvoiceMessage builds the MIME email bytes for an invoice. webBaseURL
 // (e.g. "https://eegabrechnung.example.com") is used to point the member at
-// their self-service portal; pass "" to omit that hint.
-func BuildInvoiceMessage(from, toEmail string, inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, pdfData []byte, webBaseURL string) ([]byte, error) {
-	isCredit := inv.DocumentType == "credit_note"
+// their self-service portal; pass "" to omit that hint. note is an optional
+// one-off remark inserted into the body; pass "" for none.
+func BuildInvoiceMessage(from, toEmail string, inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, pdfData []byte, webBaseURL, note string) ([]byte, error) {
 	docLabel := "Rechnung"
-	if isCredit {
+	if inv.DocumentType == "credit_note" {
 		docLabel = "Gutschrift"
 	}
-	subject := InvoiceSubject(inv, eeg, member)
-	periodRange := inv.PeriodStart.Format("02.01.2006") + " – " + inv.PeriodEnd.Format("02.01.2006")
+	subject, body := RenderInvoiceEmail(inv, eeg, member, webBaseURL, note)
 	attachmentName := fmt.Sprintf("%s_%s.pdf", docLabel, shortID(inv.ID.String()))
-	body := buildPlainBody(inv, eeg, member, periodRange, isCredit, webBaseURL)
 	return buildMIMEMessage(from, toEmail, subject, body, attachmentName, pdfData)
 }
 
 // SendInvoice sends the invoice PDF to the member's email address and logs the attempt.
 func SendInvoice(ctx context.Context, logger EmailLogger, cfg SMTPConfig, member *domain.Member, eeg *domain.EEG, inv *domain.Invoice, pdfData []byte, webBaseURL string) error {
-	msgBytes, err := BuildInvoiceMessage(mailutil.FormatAddress(eeg.DisplayNameOrName(), cfg.From), member.Email, inv, eeg, member, pdfData, webBaseURL)
+	msgBytes, err := BuildInvoiceMessage(mailutil.FormatAddress(eeg.DisplayNameOrName(), cfg.From), member.Email, inv, eeg, member, pdfData, webBaseURL, "")
 	if err != nil {
 		return fmt.Errorf("build mime message: %w", err)
 	}
@@ -69,14 +78,15 @@ func SendInvoice(ctx context.Context, logger EmailLogger, cfg SMTPConfig, member
 // with invoice-specific values. Supported: {{name}}, {{vorname}}, {{nachname}},
 // {{mitglieds_nr}}, {{eeg_name}}, {{dokumenttyp}}, {{rechnungsnummer}},
 // {{zeitraum}}, {{zeitraum_von}}, {{zeitraum_bis}}, {{betrag}}, {{bezug_kwh}},
-// {{einspeisung_kwh}}, {{zahlungshinweis}}, {{portal_link}}.
+// {{einspeisung_kwh}}, {{zahlungshinweis}}, {{portal_link}}, {{anmerkung}}
+// ({{anmerkung}} = the one-off remark of the current send run, "" otherwise).
 // {{bezug_zeile}}/{{einspeisung_zeile}} are the whole-line counterparts (label +
 // value + unit + trailing newline, already baked in) that resolve to "" — the
 // entire line, not just the number — when the respective kWh amount is 0;
 // placed directly adjacent to the next line (no template-side line break
 // needed), they reproduce the old hardcoded body's line-hiding behavior exactly.
 // {{gesamtbetrag_zeile}} is likewise a whole-line placeholder (see gesamtbetragLine).
-func applyInvoicePlaceholders(s string, inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, periodRange string, isCredit bool, webBaseURL string) string {
+func applyInvoicePlaceholders(s string, inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, periodRange string, isCredit bool, webBaseURL, note string) string {
 	docLabel := "Rechnung"
 	if isCredit {
 		docLabel = "Gutschrift"
@@ -134,32 +144,39 @@ func applyInvoicePlaceholders(s string, inv *domain.Invoice, eeg *domain.EEG, me
 		"{{bezug_zeile}}", bezugZeile,
 		"{{einspeisung_zeile}}", einspeisungZeile,
 		"{{gesamtbetrag_zeile}}", gesamtbetragLine(inv, member, isCredit),
-		"{{zahlungshinweis}}", paymentNoticeText(inv, eeg, isCredit),
+		"{{zahlungshinweis}}", paymentNoticeText(inv, eeg, member, isCredit),
 		"{{portal_link}}", portalLink,
+		"{{anmerkung}}", strings.TrimSpace(note),
 	).Replace(s)
 }
 
 // paymentNoticeText returns the payment-notice sentence used by the default
 // invoice email body (SEPA-Lastschrift / Überweisung / Gutschrift-Rücküberweisung),
 // or "" when no notice applies. Also exposed as the {{zahlungshinweis}} placeholder.
-func paymentNoticeText(inv *domain.Invoice, eeg *domain.EEG, isCredit bool) string {
-	if isCredit {
-		amount := inv.TotalAmount
-		if amount < 0 {
-			amount = -amount
-		}
-		return fmt.Sprintf("Der Betrag von %s wird auf Ihr hinterlegtes Konto überwiesen.", formatAmount(amount))
+func paymentNoticeText(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, isCredit bool) string {
+	saldo := payableSaldo(inv, member)
+	if isCredit || saldo < 0 {
+		return fmt.Sprintf("Der Betrag von %s wird auf Ihr hinterlegtes Konto überwiesen.", formatAmount(math.Abs(saldo)))
 	}
-	if inv.TotalAmount < 0 {
-		return fmt.Sprintf("Der Betrag von %s wird auf Ihr hinterlegtes Konto überwiesen.", formatAmount(-inv.TotalAmount))
-	}
-	if inv.TotalAmount > 0 && eeg.InvoicePaymentNoticeMode != "none" {
+	if saldo > 0 && eeg.InvoicePaymentNoticeMode != "none" {
 		if eeg.InvoicePaymentNoticeMode == "ueberweisung" {
-			return fmt.Sprintf("Bitte überweisen Sie den Betrag von %s auf folgendes Konto: IBAN: %s", formatAmount(inv.TotalAmount), eeg.IBAN)
+			return fmt.Sprintf("Bitte überweisen Sie den Betrag von %s auf folgendes Konto: IBAN: %s", formatAmount(saldo), eeg.IBAN)
 		}
-		return fmt.Sprintf("Der Betrag von %s wird mittels SEPA-Lastschrift von Ihrem Konto eingezogen.", formatAmount(inv.TotalAmount))
+		return fmt.Sprintf("Der Betrag von %s wird mittels SEPA-Lastschrift von Ihrem Konto eingezogen.", formatAmount(saldo))
 	}
 	return ""
+}
+
+// payableSaldo is the amount actually paid (positive: member pays, negative: EEG
+// pays), identical to the PDF's Saldo line. For Reverse-Charge generation the
+// stored TotalAmount contains the generation VAT the EEG owes to the tax office
+// instead of the member, so it is added back.
+func payableSaldo(inv *domain.Invoice, member *domain.Member) float64 {
+	saldo := inv.TotalAmount
+	if member != nil && GenerationReverseCharge(member) {
+		saldo += inv.GenerationVatAmount
+	}
+	return saldo
 }
 
 // gesamtbetragLine returns the "Gesamtbetrag" line (label + formatted amount +
@@ -168,10 +185,7 @@ func paymentNoticeText(inv *domain.Invoice, eeg *domain.EEG, isCredit bool) stri
 // zahlt an Sie" when the EEG owes the member money, "Zahlungsbetrag" otherwise.
 // Exposed as the {{gesamtbetrag_zeile}} placeholder.
 func gesamtbetragLine(inv *domain.Invoice, member *domain.Member, isCredit bool) string {
-	saldo := inv.TotalAmount
-	if GenerationReverseCharge(member) {
-		saldo += inv.GenerationVatAmount
-	}
+	saldo := payableSaldo(inv, member)
 	if isCredit || saldo < 0 {
 		amt := saldo
 		if amt < 0 {
@@ -184,11 +198,31 @@ func gesamtbetragLine(inv *domain.Invoice, member *domain.Member, isCredit bool)
 
 // buildPlainBody returns the plain-text invoice email body. If eeg.InvoiceEmailBody
 // is set, it is used as a {{placeholder}} template instead of the default text.
-func buildPlainBody(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, periodRange string, isCredit bool, webBaseURL string) string {
+// A non-empty note is placed where the template has {{anmerkung}}; without that
+// placeholder (and in the default text) it is inserted before the sign-off.
+func buildPlainBody(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, periodRange string, isCredit bool, webBaseURL, note string) string {
+	note = strings.TrimSpace(note)
 	if eeg.InvoiceEmailBody != "" {
-		return applyInvoicePlaceholders(eeg.InvoiceEmailBody, inv, eeg, member, periodRange, isCredit, webBaseURL)
+		body := applyInvoicePlaceholders(eeg.InvoiceEmailBody, inv, eeg, member, periodRange, isCredit, webBaseURL, note)
+		if strings.Contains(eeg.InvoiceEmailBody, "{{anmerkung}}") {
+			return body
+		}
+		return insertNote(body, note)
 	}
-	return buildDefaultPlainBody(inv, eeg, member, periodRange, isCredit, webBaseURL)
+	return insertNote(buildDefaultPlainBody(inv, eeg, member, periodRange, isCredit, webBaseURL), note)
+}
+
+// insertNote adds note as its own paragraph directly before the closing
+// "Mit freundlichen Grüßen". Without that line in body it is appended at the end.
+// Empty note = body unchanged.
+func insertNote(body, note string) string {
+	if note == "" {
+		return body
+	}
+	if i := strings.LastIndex(body, "Mit freundlichen Grüßen"); i >= 0 {
+		return body[:i] + note + "\n\n" + body[i:]
+	}
+	return strings.TrimRight(body, "\n") + "\n\n" + note + "\n"
 }
 
 func buildDefaultPlainBody(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, periodRange string, isCredit bool, webBaseURL string) string {
@@ -200,8 +234,7 @@ func buildDefaultPlainBody(inv *domain.Invoice, eeg *domain.EEG, member *domain.
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Sehr geehrte/r %s,\n\n", fullName))
-	sb.WriteString(fmt.Sprintf("anbei erhalten Sie Ihre %s für den Abrechnungszeitraum\n", docLabel))
-	sb.WriteString(fmt.Sprintf("%s.\n\n", periodRange))
+	sb.WriteString(fmt.Sprintf("anbei erhalten Sie Ihre %s für den Abrechnungszeitraum %s.\n\n", docLabel, periodRange))
 	sb.WriteString(fmt.Sprintf("Energiegemeinschaft:  %s\n", eeg.DisplayNameOrName()))
 	sb.WriteString(fmt.Sprintf("Mitgliedsnummer:      %s\n", member.MitgliedsNr))
 	if inv.InvoiceNumber != nil {
@@ -225,7 +258,7 @@ func buildDefaultPlainBody(inv *domain.Invoice, eeg *domain.EEG, member *domain.
 	}
 	sb.WriteString(gesamtbetragLine(inv, member, isCredit) + "\n")
 
-	if notice := paymentNoticeText(inv, eeg, isCredit); notice != "" {
+	if notice := paymentNoticeText(inv, eeg, member, isCredit); notice != "" {
 		sb.WriteString(notice + "\n\n")
 	}
 

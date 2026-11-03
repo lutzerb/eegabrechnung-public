@@ -108,7 +108,9 @@ export default async function EditMemberPage({ params, searchParams }: Props) {
   // Derive name1/name2 from combined name field if needed
   const nameParts = member.name?.split(" ") || [];
   const defaultName1 = member.name1 || (nameParts.length > 0 ? nameParts[0] : "");
-  const defaultName2 = member.name2 || (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "");
+  // Only fall back to splitting the combined name for legacy members without name1 —
+  // otherwise a deliberately empty Nachname would be refilled from the combined name.
+  const defaultName2 = member.name1 ? member.name2 || "" : nameParts.length > 1 ? nameParts.slice(1).join(" ") : "";
   const defaultMitgliedsNr = member.mitglieds_nr || member.member_number || "";
 
   // Derive current VAT mode for the select default

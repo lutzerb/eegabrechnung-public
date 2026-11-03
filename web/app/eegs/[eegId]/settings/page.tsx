@@ -7,10 +7,11 @@ import { eegDisplayName } from "@/lib/eeg-display-name";
 import { ValidatedInput } from "@/components/validated-input";
 import { BackupRestoreSection } from "@/components/backup-restore-section";
 import { getMailSettings, updateMailSettings, getEdaShareType, updateEdaShareType } from "@/lib/api";
-import { getNowcastStammdaten, updateNowcastStandort } from "@/lib/api";
+import { getNowcastStammdaten, updateNowcastStandort, getNowcastFreigabe } from "@/lib/api";
 import { parseDecimalInput } from "@/lib/decimal-input";
 import { DeleteEEGSection } from "@/components/delete-eeg-section";
 import LogoUpload from "./LogoUpload";
+import NowcastFreigabe from "./NowcastFreigabe";
 import { getLoadPeakSettings, updateLoadPeakSettings } from "@/lib/api";
 import InvoiceDesignPreview from "./InvoiceDesignPreview";
 import InvoiceEmailTextFields from "./InvoiceEmailTextFields";
@@ -90,13 +91,14 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
   const activeTab: TabKey = (tab as TabKey) || "allgemein";
 
   let loadPeakPortalEnabled = false;
+  let loadPeakInfoUrl = "";
   let eeg = null;
   let loadError: string | null = null;
 
   try {
-    loadPeakPortalEnabled = (
-      await getLoadPeakSettings(session.accessToken!, eegId).catch(() => ({ enabled: false }))
-    ).enabled;
+    const loadPeakSettings = await getLoadPeakSettings(session.accessToken!, eegId).catch(() => ({ enabled: false, info_url: "" }));
+    loadPeakPortalEnabled = loadPeakSettings.enabled;
+    loadPeakInfoUrl = loadPeakSettings.info_url ?? "";
     eeg = await getEEG(session.accessToken!, eegId);
   } catch (err: unknown) {
     const apiError = err as { message?: string };
@@ -126,6 +128,8 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
   }));
 
   const nowcast = await getNowcastStammdaten(session.accessToken!, eegId).catch(() => null);
+  const nowcastFreigabe =
+    activeTab === "nowcast" ? await getNowcastFreigabe(session.accessToken!, eegId).catch(() => null) : null;
 
   async function saveSettings(formData: FormData) {
     "use server";
@@ -275,7 +279,12 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
         }
         await updateNowcastStandort(session.accessToken!, eegId, lat, lon);
       }
-      await updateLoadPeakSettings(session.accessToken!, eegId, formData.get("load_peak_portal_enabled") === "on");
+      await updateLoadPeakSettings(
+        session.accessToken!,
+        eegId,
+        formData.get("load_peak_portal_enabled") === "on",
+        ((formData.get("load_peak_info_url") as string | null) ?? undefined)?.trim(),
+      );
       await updateEEG(session.accessToken!, eegId, data);
       revalidatePath(`/eegs/${eegId}/settings`);
       revalidatePath(`/eegs/${eegId}`);
@@ -341,7 +350,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
 
       {/* Tab bar */}
       <div className="flex gap-1 mb-6 border-b border-slate-200">
-        {TABS.map((tab) => (
+        {TABS.filter((tab) => tab.key !== "nowcast" || nowcast).map((tab) => (
           <Link
             key={tab.key}
             href={tabHref(tab.key)}
@@ -477,6 +486,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
         {activeTab !== "portal" && (
           <>
             <input type="hidden" name="load_peak_portal_enabled" value={loadPeakPortalEnabled ? "on" : ""} />
+            <input type="hidden" name="load_peak_info_url" value={loadPeakInfoUrl} />
             <input type="hidden" name="portal_show_full_energy" value={(eeg as any).portal_show_full_energy !== false ? "on" : ""} />
             <input type="hidden" name="portal_show_community_stats" value={(eeg as any).portal_show_community_stats === true ? "on" : ""} />
           </>
@@ -1498,6 +1508,22 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                     Leistungspreis im Netzentgelt (günstiger bis 10 kW, mindestens 2 kW). Ohne Preise, solange die
                     Tarifverordnung fehlt.
                   </p>
+                  <label htmlFor="load_peak_info_url" className="block text-xs font-medium text-slate-700 mt-3">
+                    Link „Was die Lastspitze ab 2027 bedeutet“ (optional)
+                  </label>
+                  <input
+                    type="url"
+                    name="load_peak_info_url"
+                    id="load_peak_info_url"
+                    maxLength={500}
+                    placeholder="https://…"
+                    defaultValue={loadPeakInfoUrl}
+                    className={`${inputClass} mt-1`}
+                  />
+                  <p className="text-xs text-slate-500 mt-1">
+                    Erscheint im Erklärkasten des Tabs und öffnet eine eigene Seite, die die Lastspitze erklärt. Nur
+                    https-Adressen; leer lassen für keinen Link.
+                  </p>
                 </div>
               </div>
 
@@ -1694,7 +1720,9 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                   </p>
                 </>
               ) : (
-                <p className="text-sm text-red-700">Die Now-Cast-Stammdaten konnten nicht geladen werden.</p>
+                <p className="text-sm text-red-700">
+                  Now-Cast ist in dieser Installation nicht eingeschaltet oder gerade nicht erreichbar.
+                </p>
               )}
             </div>
 
@@ -1786,6 +1814,10 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
           </div>
         )}
       </form>
+
+      {activeTab === "nowcast" && nowcast && (
+        <NowcastFreigabe eegId={eegId} status={nowcastFreigabe} istAdmin={session.role === "admin"} />
+      )}
 
       {/* Backup & Wiederherstellung — only in system tab */}
       {activeTab === "system" && (

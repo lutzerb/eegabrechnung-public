@@ -213,8 +213,8 @@ func (h *EDAHandler) Anmeldung(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "zaehlpunkt is required", http.StatusBadRequest)
 		return
 	}
-	if req.ParticipationFactor <= 0 || req.ParticipationFactor > 100 {
-		jsonError(w, "participation_factor must be between 0 and 100", http.StatusBadRequest)
+	if req.ParticipationFactor < 1 || req.ParticipationFactor > 100 {
+		jsonError(w, "participation_factor must be between 1 and 100", http.StatusBadRequest)
 		return
 	}
 
@@ -419,8 +419,8 @@ func (h *EDAHandler) TeilnahmefaktorAendern(w http.ResponseWriter, r *http.Reque
 		jsonError(w, "zaehlpunkt is required", http.StatusBadRequest)
 		return
 	}
-	if req.ParticipationFactor <= 0 || req.ParticipationFactor > 100 {
-		jsonError(w, "participation_factor must be between 0 and 100", http.StatusBadRequest)
+	if req.ParticipationFactor < 1 || req.ParticipationFactor > 100 {
+		jsonError(w, "participation_factor must be between 1 and 100", http.StatusBadRequest)
 		return
 	}
 

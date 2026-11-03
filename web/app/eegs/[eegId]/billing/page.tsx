@@ -230,7 +230,7 @@ function RunSection({
           </form>
         )}
         {run.status === "finalized" && (
-          <SendRunButton runId={run.id} sendRunAction={sendRunAction} />
+          <SendRunButton eegId={eegId} runId={run.id} sendRunAction={sendRunAction} />
         )}
         {run.status === "finalized" && (
           <CancelRunButton runId={run.id} cancelRunAction={cancelRunAction} />
@@ -485,10 +485,11 @@ export default async function BillingPage({ params, searchParams }: Props) {
     const session = await auth();
     if (!session) return;
     const runId = formData.get("runId") as string;
+    const note = ((formData.get("note") as string) || "").trim();
     let errorMsg: string | null = null;
     let successMsg = "";
     try {
-      const result = await sendAllInvoicesByRun(session.accessToken!, eegId, runId);
+      const result = await sendAllInvoicesByRun(session.accessToken!, eegId, runId, note);
       successMsg = `${result.sent} versendet${result.queued ? `, ${result.queued} wegen eines Versandlimits in der Warteschlange (werden automatisch später erneut versucht)` : ""}, ${result.skipped} übersprungen (keine E-Mail/PDF), ${result.failed} fehlgeschlagen.`;
     } catch (err: unknown) {
       errorMsg = (err as { message?: string }).message || "Versenden fehlgeschlagen.";

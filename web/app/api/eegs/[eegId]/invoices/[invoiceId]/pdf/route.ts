@@ -5,7 +5,7 @@ const API_INTERNAL_URL =
   process.env.API_INTERNAL_URL || "http://eegabrechnung-api:8080";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{  eegId: string; invoiceId: string  }> }
 ) {
   const params = await context.params;
@@ -15,7 +15,9 @@ const session = await auth();
   }
 
   const { eegId, invoiceId } = params;
-  const apiUrl = `${API_INTERNAL_URL}/api/v1/eegs/${eegId}/invoices/${invoiceId}/pdf`;
+  // ?regenerate=true re-renders the PDF with the current code instead of serving the stored file
+  const regenerate = req.nextUrl.searchParams.get("regenerate") === "true" ? "?regenerate=true" : "";
+  const apiUrl = `${API_INTERNAL_URL}/api/v1/eegs/${eegId}/invoices/${invoiceId}/pdf${regenerate}`;
 
   const res = await fetch(apiUrl, {
     headers: { Authorization: `Bearer ${session.accessToken}` },

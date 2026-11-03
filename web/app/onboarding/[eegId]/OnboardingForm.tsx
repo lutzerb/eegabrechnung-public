@@ -1381,7 +1381,7 @@ Datum der elektronischen Unterzeichnung: ${today}`;
                   <div className="flex items-center gap-1">
                     <input
                       type="number"
-                      min="0.01"
+                      min="1"
                       max="100"
                       step="0.01"
                       value={mp.participationFactor}
