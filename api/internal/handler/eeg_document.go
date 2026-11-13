@@ -50,7 +50,7 @@ func (h *EEGDocumentHandler) UploadDocument(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 32<<20); err != nil {
 		jsonError(w, "failed to parse form", http.StatusBadRequest)
 		return
 	}

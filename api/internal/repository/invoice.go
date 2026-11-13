@@ -3,12 +3,15 @@ package repository
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
+	"github.com/lutzerb/eegabrechnung/internal/safepath"
 )
 
 type InvoiceRepository struct {
@@ -108,6 +111,10 @@ func scanInvoice(row interface{ Scan(...any) error }, inv *domain.Invoice) error
 		&inv.PdfPath, &inv.StornoPdfPath, &inv.SentAt, &inv.InvoiceNumber, &inv.Status, &inv.BillingRunID, &inv.DocumentType, &inv.CreatedAt,
 		&inv.SepaReturnAt, &sepaReturnReason, &sepaReturnNote, &inv.PaidAt,
 	)
+	// Stored paths must stay inside this EEG's invoice directory. Anything else (e.g. a path
+	// smuggled in through a backup file) is treated as "no PDF" instead of being opened.
+	inv.PdfPath = ownInvoicePath(inv.EegID, inv.PdfPath)
+	inv.StornoPdfPath = ownInvoicePath(inv.EegID, inv.StornoPdfPath)
 	if sepaReturnReason != nil {
 		inv.SepaReturnReason = *sepaReturnReason
 	}
@@ -318,4 +325,65 @@ func (r *InvoiceRepository) SetPaid(ctx context.Context, id uuid.UUID, paidAt ti
 	q := `UPDATE invoices SET status='paid', paid_at=$2 WHERE id=$1 AND status NOT IN ('paid','cancelled')`
 	_, err := r.db.Exec(ctx, q, id, paidAt)
 	return err
+}
+
+// ReplaceLines schreibt die strukturierten Positionen einer Rechnung (ersetzt vorhandene).
+func (r *InvoiceRepository) ReplaceLines(ctx context.Context, invoiceID uuid.UUID, lines []domain.InvoiceLine) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `DELETE FROM invoice_lines WHERE invoice_id = $1`, invoiceID); err != nil {
+		return err
+	}
+	for i, l := range lines {
+		meta := l.Meta
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO invoice_lines (invoice_id, pos, kind, side, description, quantity, unit, unit_price, unit_price_unit,
+			                            net_amount, vat_pct, vat_amount, period_from, period_to, meta)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			invoiceID, i+1, l.Kind, l.Side, l.Description, l.Quantity, l.Unit, l.UnitPrice, l.UnitPriceUnit,
+			l.NetAmount, l.VatPct, l.VatAmount, l.PeriodFrom, l.PeriodTo, meta); err != nil {
+			return fmt.Errorf("insert line %d: %w", i+1, err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// ListLinesByInvoices liefert die Positionen mehrerer Rechnungen (je Rechnung nach pos sortiert).
+func (r *InvoiceRepository) ListLinesByInvoices(ctx context.Context, invoiceIDs []uuid.UUID) (map[uuid.UUID][]domain.InvoiceLine, error) {
+	out := map[uuid.UUID][]domain.InvoiceLine{}
+	if len(invoiceIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx,
+		`SELECT id, invoice_id, pos, kind, side, description, quantity, unit, unit_price, unit_price_unit,
+		        net_amount, vat_pct, vat_amount, period_from, period_to, meta
+		 FROM invoice_lines WHERE invoice_id = ANY($1) ORDER BY invoice_id, pos`, invoiceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l domain.InvoiceLine
+		if err := rows.Scan(&l.ID, &l.InvoiceID, &l.Pos, &l.Kind, &l.Side, &l.Description, &l.Quantity, &l.Unit, &l.UnitPrice,
+			&l.UnitPriceUnit, &l.NetAmount, &l.VatPct, &l.VatAmount, &l.PeriodFrom, &l.PeriodTo, &l.Meta); err != nil {
+			return nil, err
+		}
+		out[l.InvoiceID] = append(out[l.InvoiceID], l)
+	}
+	return out, rows.Err()
+}
+
+// ownInvoicePath returns p if it lies in <INVOICE_DIR>/<eegID>/, otherwise "".
+func ownInvoicePath(eegID uuid.UUID, p string) string {
+	if p == "" || safepath.Within(filepath.Join(safepath.InvoiceDir(), eegID.String()), p) {
+		return p
+	}
+	slog.Warn("invoice file path outside of the EEG invoice directory ignored", "eeg_id", eegID, "path", p)
+	return ""
 }

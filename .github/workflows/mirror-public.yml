@@ -82,12 +82,14 @@ jobs:
                 ]
               }')
 
-            RESPONSE=$(curl -sS https://inference.hetzner.com/api/v1/chat/completions \
+            RESPONSE=$(curl -sS --max-time 120 https://inference.hetzner.com/v1/chat/completions \
               -H "Content-Type: application/json" \
               -H "Authorization: Bearer $HETZNER_API_KEY" \
               -d "$REQUEST_BODY") || true
 
-            SUMMARY=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // empty' 2>/dev/null)
+            # Antwortet der Dienst nicht mit JSON (Fehlerseite, Timeout), beendet jq mit 5 und
+            # bash -e würde den ganzen Lauf abbrechen: dann auf die Commit-Titel zurückfallen.
+            SUMMARY=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // empty' 2>/dev/null) || SUMMARY=""
           fi
 
           if [ -z "$SUMMARY" ]; then

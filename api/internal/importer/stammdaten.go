@@ -14,7 +14,7 @@ import (
 //   - Internal format (eegabrechnung export): two sheets "Mitglieder" + "Zählpunkte"
 //   - EDA portal format: single sheet "EEG Stammdaten", header rows 0–8 skipped, data from row 9
 func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
-	f, err := excelize.OpenFile(path)
+	f, err := excelize.OpenFile(path, xlsxOptions)
 	if err != nil {
 		return nil, fmt.Errorf("open file: %w", err)
 	}

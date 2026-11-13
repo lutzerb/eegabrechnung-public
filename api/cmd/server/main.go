@@ -23,6 +23,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,6 +31,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	_ "github.com/lutzerb/eegabrechnung/docs"
 	"github.com/lutzerb/eegabrechnung/internal/auth"
 	"github.com/lutzerb/eegabrechnung/internal/billing"
@@ -44,6 +47,12 @@ import (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(log)
+
+	// Eigener Container desselben Images: nur Service-API, keine UI-Routen, keine Hintergrundjobs.
+	if os.Getenv("SERVICE_API_ONLY") == "true" {
+		runServiceOnly(log)
+		return
+	}
 
 	dsn := getEnv("DATABASE_URL", "postgres://eegabrechnung:eegabrechnung@localhost:26433/eegabrechnung?sslmode=disable")
 	port := getEnv("PORT", "8080")
@@ -112,7 +121,7 @@ func main() {
 	statsHandler := handler.NewStatsHandler(eegRepo, edaMessageRepo)
 	authHandler := handler.NewAuthHandler(userRepo, jwtSecret)
 	oemagHandler := handler.NewOemagHandler(eegRepo)
-	sepaHandler := handler.NewSEPAHandler(eegRepo, memberRepo, invoiceRepo)
+	sepaHandler := handler.NewSEPAHandler(eegRepo, memberRepo, invoiceRepo, billingSvc)
 	reportHandler := handler.NewReportHandler(reportRepo, eegRepo)
 	userHandler := handler.NewUserHandler(userRepo, eegRepo)
 	tariffHandler := handler.NewTariffHandler(tariffRepo, eegRepo, memberRepo)
@@ -146,6 +155,50 @@ func main() {
 	portalRepo := repository.NewMemberPortalRepository(pool)
 	portalHandler := handler.NewMemberPortalHandler(portalRepo, memberRepo, meterPointRepo, participationRepo, readingRepo, invoiceRepo, eegRepo, orgRepo, edaProcessRepo, jobRepo, emailLogRepo, reportRepo)
 	portalHandler.SetBillingService(billingSvc)
+	// App-Schnittstelle Stufe 1, Tab „App verbinden“ (Standard: aus).
+	appConnectCfg, appConnectErr := handler.LoadAppConnectConfig(os.Getenv)
+	if appConnectErr != nil {
+		log.Error("app interface disabled", "error", appConnectErr)
+	} else if appConnectCfg.Enabled {
+		log.Info("app interface enabled", "qr_ttl_seconds", int(appConnectCfg.TTL.Seconds()))
+	}
+	portalHandler.SetAppConnect(appConnectCfg)
+	appBackendRepo := repository.NewAppBackendRepository(pool, encKey)
+	portalHandler.SetAppBackends(appBackendRepo, handler.AppBackendLimits{
+		EmailPerAddress:    apimiddleware.NewIPRateLimiter(10, time.Hour),
+		PasswordPerAddress: apimiddleware.NewIPRateLimiter(5, 15*time.Minute),
+		CodePerBackend:     apimiddleware.NewIPRateLimiter(100, time.Hour),
+		DataPerBackend:     apimiddleware.NewIPRateLimiter(300, time.Minute),
+	})
+	// Rückruf-Adressen: nur https auf öffentliche Adressen, außer für die Hosts in
+	// APP_CALLBACK_ALLOWED_HOSTS (z. B. der Cluster-Dienst des App-Backends).
+	appCallbackPolicy, policyErr := handler.ParseAppCallbackPolicy(os.Getenv("APP_CALLBACK_ALLOWED_HOSTS"))
+	if policyErr != nil {
+		log.Error("APP_CALLBACK_ALLOWED_HOSTS ignored", "error", policyErr)
+	}
+	appBackendAdminHandler := handler.NewAppBackendAdminHandler(appBackendRepo, appCallbackPolicy)
+	portalHandler.SetAppCallbackPolicy(appCallbackPolicy)
+	// Öffentlicher PDF-Link: je Rechnung 30 Abrufe pro Minute (eine IP-Grenze träfe hinter
+	// dem Next-Proxy alle Mitglieder gemeinsam).
+	portalHandler.SetAppInvoicePDFLimit(apimiddleware.NewIPRateLimiter(30, time.Minute))
+	if appConnectCfg.Enabled {
+		go func() {
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for {
+				if n, err := portalRepo.DeleteExpiredAppLoginTokens(ctx); err != nil {
+					log.Warn("app login token cleanup failed", "error", err)
+				} else if n > 0 {
+					log.Info("app login tokens removed", "count", n)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 
 	memberEmailHandler := handler.NewMemberEmailHandler(memberEmailRepo, memberRepo, eegRepo, emailLogRepo)
 	memberEmailHandler.SetOutbox(emailOutboxRepo)
@@ -161,6 +214,7 @@ func main() {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RequestID)
 	r.Use(securityHeaders)
+	r.Use(apimiddleware.LimitBody(5 << 20)) // JSON etc.; Uploads werden je Handler begrenzt
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -181,6 +235,7 @@ func main() {
 	portalLimiter := apimiddleware.NewIPRateLimiter(10, time.Minute)    // 10 portal requests/min/IP
 
 	// Public auth endpoint
+	authHandler.SetFailureLimit(apimiddleware.NewIPRateLimiter(10, 15*time.Minute)) // 10 Fehlversuche/15 min je E-Mail
 	r.With(loginLimiter.Middleware).Post("/api/v1/auth/login", authHandler.Login)
 
 	// Public onboarding (no auth required)
@@ -202,6 +257,7 @@ func main() {
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/exchange", portalHandler.ExchangeToken)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/login-password", portalHandler.LoginPassword)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/set-password", portalHandler.SetPassword)
+	r.Post("/api/v1/public/portal/logout", portalHandler.Logout)
 	r.Get("/api/v1/public/portal/me", portalHandler.GetMe)
 	r.Get("/api/v1/public/portal/eegs", portalHandler.ListMyEEGs)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/switch-eeg", portalHandler.SwitchEEG)
@@ -223,11 +279,68 @@ func main() {
 	r.Get("/api/v1/public/portal/referral", portalHandler.GetReferral)
 	// Open balance since the member's last invoice (Mindestbetrag je Rechnung).
 	r.Get("/api/v1/public/portal/open-balance", portalHandler.GetOpenBalance)
+	// Portal-Erweiterungen: freigegebene Tabs und kurzlebiges Mitglieds-Token für die eingebettete Seite.
+	r.Get("/api/v1/public/portal/extensions", portalHandler.GetPortalExtensions)
+	r.Post("/api/v1/public/portal/extensions/{extensionID}/token", portalHandler.PostPortalExtensionToken)
+	portalHandler.SetPortalExtensionTokenLimit(apimiddleware.NewIPRateLimiter(30, time.Minute)) // 30 Tokens/min je Mitglied
+	// App-Schnittstelle Stufe 1: Tab „App verbinden“ (QR und Kurzcode für die Mitglieder-App).
+	r.Get("/api/v1/public/portal/app", portalHandler.GetAppStatus)
+	// Grenze je Mitglied statt je IP: über den Next-Proxy hätten alle Aufrufe dieselbe IP.
+	portalHandler.SetAppConnectLimit(apimiddleware.NewIPRateLimiter(20, time.Minute)) // 20 neue QR-Codes/min je Mitglied
+	r.Post("/api/v1/public/portal/app/connect", portalHandler.GetAppConnect)
+	// App-Schnittstelle Stufe 1: Zugang für App-Backends (API-Schlüssel je Organisation).
+	if appConnectCfg.Enabled {
+		r.With(portalHandler.AppBackendAuth).Post("/api/v1/app-backend/login-tokens/resolve", portalHandler.ResolveAppLoginToken)
+		r.With(portalHandler.AppBackendAuth).Post("/api/v1/app-backend/login/email", portalHandler.AppLoginEmail)
+		r.With(portalHandler.AppBackendAuth).Post("/api/v1/app-backend/login/password", portalHandler.AppLoginPassword)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/open-balance", portalHandler.AppBackendOpenBalance)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/load-peaks", portalHandler.AppBackendLoadPeaks)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/load-peaks/detail", portalHandler.AppBackendLoadPeakDetail)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/invoices/{invoiceID}/pdf-url", portalHandler.AppBackendInvoicePDFURL)
+		// Stammdaten, Energie und Rechnungen je Mitglied (wie im Portal).
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/eegs", portalHandler.AppBackendEEGs)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}", portalHandler.AppBackendMemberProfile)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/energy", portalHandler.AppBackendMemberEnergy)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/community-energy", portalHandler.AppBackendCommunityEnergy)
+		r.With(portalHandler.AppBackendAuth).Get("/api/v1/app-backend/members/{ref}/invoices", portalHandler.AppBackendMemberInvoices)
 
-	authMiddleware := auth.Middleware(jwtSecret)
+		// Rückrufe: Verbindungswünsche und Geräte des Mitglieds beim App-Backend.
+		r.Get("/api/v1/public/portal/app/pairings", portalHandler.GetAppPairings)
+		r.Post("/api/v1/public/portal/app/pairings/{pairingID}/confirm", portalHandler.ConfirmAppPairing)
+		r.Post("/api/v1/public/portal/app/pairings/{pairingID}/reject", portalHandler.RejectAppPairing)
+		r.Get("/api/v1/public/portal/app/devices", portalHandler.GetAppDevices)
+		r.Delete("/api/v1/public/portal/app/devices/{deviceID}", portalHandler.RevokeAppDevice)
+
+		// Öffentlich (ohne Login), vom Web unter dem Portal-Host weitergereicht.
+		// Die Abfrage prüft die Domain in der Datenbank; ohne Proxy-Header-Vertrauen teilen sich
+		// alle Aufrufe über das Web einen Eimer, deshalb großzügig.
+		appInfoLimiter := apimiddleware.NewIPRateLimiter(120, time.Minute)
+		r.With(appInfoLimiter.Middleware).Get("/api/v1/public/app/info", portalHandler.GetAppInfo)
+		r.Get("/api/v1/public/app/apple-app-site-association", portalHandler.GetAppleAppSiteAssociation)
+		r.Get("/api/v1/public/app/assetlinks.json", portalHandler.GetAssetLinks)
+		r.Get("/api/v1/public/app/invoices/{id}/pdf", portalHandler.GetAppInvoicePDF)
+	}
+
+	// A signed token alone is not enough: the user must still exist with the same role and
+	// organization (checked at most every 30 s per user), so deleting a user takes effect quickly.
+	authMiddleware := auth.MiddlewareWithCheck(jwtSecret, auth.NewLivenessCheck(
+		func(ctx context.Context, userID uuid.UUID) (uuid.UUID, string, bool, error) {
+			u, err := userRepo.GetByID(ctx, userID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uuid.Nil, "", false, nil
+			}
+			if err != nil {
+				return uuid.Nil, "", false, err
+			}
+			return u.OrganizationID, u.Role, true, nil
+		}, 30*time.Second))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(authMiddleware)
+		// Demo-Organisation (bekanntes Passwort): nur freigegebene Schreibzugriffe.
+		r.Use(auth.DemoGuard)
+		// EEG-Zugriff (Organisation + Zuweisung) zentral für alle /eegs/{eegID}/…-Routen.
+		r.Use(handler.EEGAccessGuard(eegRepo))
 
 		// EEG endpoints
 		r.Get("/eegs", eegHandler.ListEEGs)
@@ -341,6 +454,13 @@ func main() {
 		// Schalter für den Portal-Tab „Lastspitze“.
 		r.Get("/eegs/{eegID}/load-peaks/settings", eegHandler.GetLoadPeakSettings)
 		r.Put("/eegs/{eegID}/load-peaks/settings", eegHandler.PutLoadPeakSettings)
+		// Portal-Erweiterungen: zusätzliche Tabs im Mitgliederportal (Liste ohne Schlüssel;
+		// Anlegen, Ändern, Schlüssel erneuern und Löschen nur für Admins).
+		r.Get("/eegs/{eegID}/portal-extensions", eegHandler.ListPortalExtensions)
+		r.Post("/eegs/{eegID}/portal-extensions", eegHandler.CreatePortalExtension)
+		r.Put("/eegs/{eegID}/portal-extensions/{extensionID}", eegHandler.UpdatePortalExtension)
+		r.Post("/eegs/{eegID}/portal-extensions/{extensionID}/rotate-secret", eegHandler.RotatePortalExtensionSecret)
+		r.Delete("/eegs/{eegID}/portal-extensions/{extensionID}", eegHandler.DeletePortalExtension)
 		r.Get("/eegs/{eegID}/energy/summary", reportHandler.GetEnergySummary)
 		r.Get("/eegs/{eegID}/energy/members", reportHandler.GetRawMemberEnergy)
 
@@ -416,6 +536,18 @@ func main() {
 		r.Post("/eegs/{eegID}/participations", participationHandler.Create)
 		r.Put("/eegs/{eegID}/participations/{id}", participationHandler.Update)
 		r.Delete("/eegs/{eegID}/participations/{id}", participationHandler.Delete)
+
+		// App-Schnittstelle Stufe 1: App-Backends der Organisation verwalten (nur Admins).
+		if appConnectCfg.Enabled {
+			r.Route("/app-backends", func(r chi.Router) {
+				r.Use(auth.RequireAdmin)
+				r.Get("/", appBackendAdminHandler.List)
+				r.Post("/", appBackendAdminHandler.Create)
+				r.Put("/{backendID}", appBackendAdminHandler.Update)
+				r.Post("/{backendID}/rotate-key", appBackendAdminHandler.RotateKey)
+				r.Post("/{backendID}/revoke", appBackendAdminHandler.Revoke)
+			})
+		}
 
 		// Admin: user management (admin role required)
 		r.Route("/admin", func(r chi.Router) {

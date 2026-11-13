@@ -1,18 +1,15 @@
 package handler
 
 import (
-	"bytes"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lutzerb/eegabrechnung/internal/auth"
+	"github.com/lutzerb/eegabrechnung/internal/billing"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
 	"github.com/lutzerb/eegabrechnung/internal/repository"
 	"github.com/lutzerb/eegabrechnung/internal/sepa"
@@ -22,10 +19,11 @@ type SEPAHandler struct {
 	eegRepo     *repository.EEGRepository
 	memberRepo  *repository.MemberRepository
 	invoiceRepo *repository.InvoiceRepository
+	billingSvc  *billing.Service
 }
 
-func NewSEPAHandler(eegRepo *repository.EEGRepository, memberRepo *repository.MemberRepository, invoiceRepo *repository.InvoiceRepository) *SEPAHandler {
-	return &SEPAHandler{eegRepo: eegRepo, memberRepo: memberRepo, invoiceRepo: invoiceRepo}
+func NewSEPAHandler(eegRepo *repository.EEGRepository, memberRepo *repository.MemberRepository, invoiceRepo *repository.InvoiceRepository, billingSvc *billing.Service) *SEPAHandler {
+	return &SEPAHandler{eegRepo: eegRepo, memberRepo: memberRepo, invoiceRepo: invoiceRepo, billingSvc: billingSvc}
 }
 
 // DownloadPain001 godoc
@@ -249,7 +247,7 @@ func (h *SEPAHandler) ImportCAMT054(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 16<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}
@@ -266,50 +264,15 @@ func (h *SEPAHandler) ImportCAMT054(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries, err := sepa.ParseCamt054(data)
+	res, err := h.billingSvc.ApplyCAMT054(r.Context(), eegID, data)
 	if err != nil {
 		jsonError(w, "failed to parse CAMT.054: "+err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-
-	matched := 0
-	notFound := 0
-	alreadyReturned := 0
-
-	for _, entry := range entries {
-		invoiceID, parseErr := uuid.Parse(entry.EndToEndID)
-		if parseErr != nil {
-			notFound++
-			continue
-		}
-
-		inv, fetchErr := h.invoiceRepo.GetByID(r.Context(), invoiceID)
-		if fetchErr != nil {
-			notFound++
-			continue
-		}
-		// Verify invoice belongs to this EEG
-		if inv.EegID != eegID {
-			notFound++
-			continue
-		}
-
-		if inv.SepaReturnAt != nil {
-			alreadyReturned++
-			continue
-		}
-
-		if setErr := h.invoiceRepo.SetSepaReturn(r.Context(), invoiceID, entry.BookingDate, entry.ReasonCode, entry.AdditionalInfo); setErr != nil {
-			// Log but continue
-			continue
-		}
-		matched++
-	}
-
 	jsonOK(w, map[string]int{
-		"matched":          matched,
-		"not_found":        notFound,
-		"already_returned": alreadyReturned,
+		"matched":          res.Matched,
+		"not_found":        res.NotFound,
+		"already_returned": res.AlreadyReturned,
 	})
 }
 
@@ -343,7 +306,7 @@ func (h *SEPAHandler) ImportBillingCAMT053(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 16<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}
@@ -360,85 +323,17 @@ func (h *SEPAHandler) ImportBillingCAMT053(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Extract per-sub-transaction EndToEndIds with their booking dates.
-	// ParseCAMT053 collapses batch entries to one row; here we need each TxDtls separately.
-	txMatches := extractCAMT053EndToEndIds(data)
-	if txMatches == nil {
+	res, err := h.billingSvc.ApplyCAMT053(r.Context(), eegID, data)
+	if err != nil {
 		jsonError(w, "failed to parse CAMT.053", http.StatusUnprocessableEntity)
 		return
 	}
-
-	matched := 0
-	notFound := 0
-	alreadyPaid := 0
-	directionMismatch := 0
-	amountMismatch := 0
-
-	for _, tx := range txMatches {
-		// Normalize: EndToEndIds in pain.001/008 are UUIDs without dashes.
-		normalized := strings.ReplaceAll(tx.endToEndID, "-", "")
-		if len(normalized) != 32 {
-			notFound++
-			continue
-		}
-		// Re-insert dashes to form a valid UUID string.
-		withDashes := normalized[0:8] + "-" + normalized[8:12] + "-" + normalized[12:16] + "-" + normalized[16:20] + "-" + normalized[20:32]
-		invoiceID, parseErr := uuid.Parse(withDashes)
-		if parseErr != nil {
-			notFound++
-			continue
-		}
-
-		inv, fetchErr := h.invoiceRepo.GetByID(r.Context(), invoiceID)
-		if fetchErr != nil || inv.EegID != eegID {
-			notFound++
-			continue
-		}
-		if inv.Status == "paid" {
-			alreadyPaid++
-			continue
-		}
-
-		// Direction check: a Rücklastschrift (bounced direct debit) carries the same
-		// EndToEndId as the original collection but the opposite direction. Without
-		// this check, importing the statement containing the return would mark the
-		// invoice paid by the very booking that took the money back.
-		// Regular invoices are collected via direct debit → money comes IN (CRDT);
-		// credit notes / negative saldi are paid out via credit transfer → OUT (DBIT).
-		expectedDir := "CRDT"
-		if inv.TotalAmount < 0 || inv.DocumentType == "credit_note" {
-			expectedDir = "DBIT"
-		}
-		if tx.cdtDbtInd != "" && tx.cdtDbtInd != expectedDir {
-			directionMismatch++
-			continue
-		}
-
-		// Amount check (when the statement carries a per-transaction amount):
-		// a partial payment must not mark the invoice fully paid.
-		if tx.amount > 0 {
-			expectedAmount := inv.TotalAmount
-			if expectedAmount < 0 {
-				expectedAmount = -expectedAmount
-			}
-			if diff := tx.amount - expectedAmount; diff > 0.01 || diff < -0.01 {
-				amountMismatch++
-				continue
-			}
-		}
-
-		if setErr := h.invoiceRepo.SetPaid(r.Context(), invoiceID, tx.bookingDate); setErr != nil {
-			continue
-		}
-		matched++
-	}
-
 	jsonOK(w, map[string]int{
-		"matched":            matched,
-		"not_found":          notFound,
-		"already_paid":       alreadyPaid,
-		"direction_mismatch": directionMismatch,
-		"amount_mismatch":    amountMismatch,
+		"matched":            res.Matched,
+		"not_found":          res.NotFound,
+		"already_paid":       res.AlreadyPaid,
+		"direction_mismatch": res.DirectionMismatch,
+		"amount_mismatch":    res.AmountMismatch,
 	})
 }
 
@@ -449,81 +344,16 @@ type camt053TxMatch struct {
 	amount      float64 // per-transaction amount; 0 when not determinable
 }
 
-// extractCAMT053EndToEndIds extracts all TxDtls EndToEndIds with their parent Ntry
-// booking date, the credit/debit indicator and (where determinable) the amount.
+// extractCAMT053EndToEndIds: see sepa.ExtractCamt053Transactions (shared with the service API).
 // Returns nil on parse error so callers can distinguish "no matches" from "bad file".
 func extractCAMT053EndToEndIds(data []byte) []camt053TxMatch {
-	type txDtls struct {
-		Refs struct {
-			EndToEndId string `xml:"EndToEndId"`
-		} `xml:"Refs"`
-		Amt       string `xml:"Amt"`
-		CdtDbtInd string `xml:"CdtDbtInd"`
-	}
-	type entry struct {
-		Amt       string `xml:"Amt"`
-		CdtDbtInd string `xml:"CdtDbtInd"`
-		BookgDt   struct {
-			Dt string `xml:"Dt"`
-		} `xml:"BookgDt"`
-		NtryDtls struct {
-			TxDtls []txDtls `xml:"TxDtls"`
-		} `xml:"NtryDtls"`
-	}
-	type document struct {
-		BkToCstmrStmt struct {
-			Stmt []struct {
-				Ntry []entry `xml:"Ntry"`
-			} `xml:"Stmt"`
-		} `xml:"BkToCstmrStmt"`
-	}
-
-	var doc document
-	decoder := xml.NewDecoder(bytes.NewReader(data))
-	decoder.Strict = false
-	if err := decoder.Decode(&doc); err != nil {
+	txs := sepa.ExtractCamt053Transactions(data)
+	if txs == nil {
 		return nil
 	}
-
-	parseAmt := func(s string) float64 {
-		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		if err != nil || f < 0 {
-			return 0
-		}
-		return f
+	out := make([]camt053TxMatch, len(txs))
+	for i, t := range txs {
+		out[i] = camt053TxMatch{endToEndID: t.EndToEndID, bookingDate: t.BookingDate, cdtDbtInd: t.CdtDbtInd, amount: t.Amount}
 	}
-
-	var result []camt053TxMatch
-	for _, stmt := range doc.BkToCstmrStmt.Stmt {
-		for _, e := range stmt.Ntry {
-			bookingDate, err := time.Parse("2006-01-02", strings.TrimSpace(e.BookgDt.Dt))
-			if err != nil {
-				continue
-			}
-			for _, td := range e.NtryDtls.TxDtls {
-				id := strings.TrimSpace(td.Refs.EndToEndId)
-				if id == "" {
-					continue
-				}
-				dir := strings.TrimSpace(td.CdtDbtInd)
-				if dir == "" {
-					dir = strings.TrimSpace(e.CdtDbtInd)
-				}
-				// Amount: prefer the per-transaction value. The Ntry amount is only a
-				// valid fallback when the entry holds exactly one transaction — for
-				// batch collections (Sammler) it is the batch total, not the invoice.
-				amt := parseAmt(td.Amt)
-				if amt == 0 && len(e.NtryDtls.TxDtls) == 1 {
-					amt = parseAmt(e.Amt)
-				}
-				result = append(result, camt053TxMatch{
-					endToEndID:  id,
-					bookingDate: bookingDate,
-					cdtDbtInd:   dir,
-					amount:      amt,
-				})
-			}
-		}
-	}
-	return result
+	return out
 }

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
+import { resolveExtensionTab, type PortalExtensionTab } from "@/lib/portal-extensions";
 import { eegDisplayName } from "@/lib/eeg-display-name";
 import { buildPortalChartData, chartDecimals } from "@/lib/portal-energy-chart";
 import PortalEEGSwitcher from "./PortalEEGSwitcher";
@@ -14,6 +15,8 @@ const MONTHS = ["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","No
 
 // Tab „Lastspitze“ (nur, wenn die EEG ihn zeigt und das Mitglied einen Verbrauchs-Zählpunkt hat).
 const PortalLoadPeak = dynamic(() => import("./PortalLoadPeak"), { ssr: false });
+const PortalExtensionFrame = dynamic(() => import("./PortalExtensionFrame"), { ssr: false });
+const PortalAppConnect = dynamic(() => import("./PortalAppConnect"), { ssr: false });
 
 function fmtKwh(v: number) {
   if (v >= 100000) return new Intl.NumberFormat("de-AT", { maximumFractionDigits: 1 }).format(v / 1000) + " MWh";
@@ -135,10 +138,27 @@ interface Props {
   loadPeaksEnabled?: boolean;
   // eegs.load_peak_info_url — optional explanation link in that tab.
   loadPeakInfoUrl?: string;
+  // Portal-Erweiterungen released for this member (tabs with an embedded page).
+  extensions?: PortalExtensionTab[];
+  // App-Schnittstelle Stufe 1: tab "App verbinden" (APP_INTERFACE_ENABLED). Default off.
+  appConnectEnabled?: boolean;
 }
 
-export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral, loadPeaksEnabled = false, loadPeakInfoUrl = "" }: Props) {
-  const [activeTab, setActiveTab] = useState<"energy" | "community" | "lastspitze" | "invoices" | "downloads" | "zaehlpunkte" | "werben" | "profil">("energy");
+type PortalTab =
+  | "energy" | "community" | "lastspitze" | "invoices" | "downloads" | "zaehlpunkte" | "werben" | "app" | "profil"
+  | `ext:${string}`;
+
+export default function PortalDashboardClient({ member, eeg, invoices, documents, meterPoints, showFullEnergy, showCommunityStats, hasPassword, referral, loadPeaksEnabled = false, loadPeakInfoUrl = "", extensions = [], appConnectEnabled = false }: Props) {
+  const [activeTab, setActiveTab] = useState<PortalTab>("energy");
+  const activeExtension = activeTab.startsWith("ext:")
+    ? extensions.find((x) => `ext:${x.id}` === activeTab) ?? null
+    : null;
+  // Gibt es die Erweiterung des aktiven Tabs nicht mehr (Liste neu geladen, Freigabe
+  // geändert), zurück auf „Energie“ statt einer leeren Seite.
+  const extensionIds = extensions.map((x) => x.id).join(",");
+  useEffect(() => {
+    setActiveTab((t) => resolveExtensionTab(t, extensionIds ? extensionIds.split(",") : [], "energy"));
+  }, [extensionIds]);
   const showLoadPeak = loadPeaksEnabled && meterPoints.some(mp => mp.direction === "CONSUMPTION");
   const [linkCopied, setLinkCopied] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -514,6 +534,27 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
           >
             Mitglieder werben
           </button>)}
+          {extensions.map((x) => (
+            <button
+              key={x.id}
+              onClick={() => setActiveTab(`ext:${x.id}`)}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === `ext:${x.id}` ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {x.title}
+            </button>
+          ))}
+          {appConnectEnabled && (
+            <button
+              onClick={() => setActiveTab("app")}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                activeTab === "app" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              App verbinden
+            </button>
+          )}
           <button
             onClick={() => setActiveTab("profil")}
             className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
@@ -699,6 +740,10 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
 
         {/* Lastspitze Tab */}
         {activeTab === "lastspitze" && showLoadPeak && <PortalLoadPeak infoUrl={loadPeakInfoUrl} />}
+
+        {activeExtension && <PortalExtensionFrame key={activeExtension.id} extension={activeExtension} />}
+
+        {activeTab === "app" && appConnectEnabled && <PortalAppConnect />}
 
         {/* Invoices Tab */}
         {activeTab === "invoices" && (

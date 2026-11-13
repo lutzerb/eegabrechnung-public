@@ -25,6 +25,8 @@ interface Props {
   initialShowMonthlyBreakdown: boolean;
   initialLogoScale: number;
   initialAlwaysShowZaehlpunkt: boolean;
+  initialCompactKuAmount: boolean;
+  isKleinunternehmer: boolean;
   initialChartType: string;
   initialChartTitle: string;
   initialChartColorCommunityBezug: string;
@@ -85,6 +87,8 @@ export default function InvoiceDesignPreview({
   initialShowMonthlyBreakdown,
   initialLogoScale,
   initialAlwaysShowZaehlpunkt,
+  initialCompactKuAmount,
+  isKleinunternehmer,
   initialChartType,
   initialChartTitle,
   initialChartColorCommunityBezug,
@@ -122,6 +126,7 @@ export default function InvoiceDesignPreview({
   const [showMonthlyBreakdown, setShowMonthlyBreakdown] = useState(initialShowMonthlyBreakdown);
   const [logoScale, setLogoScale] = useState(initialLogoScale || 1.0);
   const [alwaysShowZaehlpunkt, setAlwaysShowZaehlpunkt] = useState(initialAlwaysShowZaehlpunkt);
+  const [compactKuAmount, setCompactKuAmount] = useState(initialCompactKuAmount);
   const [chartType, setChartType] = useState(initialChartType || "absolute");
   const [chartTitle, setChartTitle] = useState(initialChartTitle || "");
   const [chartColorCommunityBezug, setChartColorCommunityBezug] = useState(initialChartColorCommunityBezug || "#22c55e");
@@ -177,6 +182,7 @@ export default function InvoiceDesignPreview({
             invoice_show_monthly_breakdown: showMonthlyBreakdown,
             invoice_logo_scale: logoScale,
             invoice_always_show_zaehlpunkt: alwaysShowZaehlpunkt,
+            invoice_compact_ku_amount: compactKuAmount,
             invoice_chart_type: chartType,
             invoice_chart_title: chartTitle,
             invoice_chart_color_community_bezug: chartColorCommunityBezug,
@@ -242,6 +248,7 @@ export default function InvoiceDesignPreview({
     showMonthlyBreakdown,
     logoScale,
     alwaysShowZaehlpunkt,
+    compactKuAmount,
     chartType,
     chartTitle,
     chartColorCommunityBezug,
@@ -768,6 +775,26 @@ export default function InvoiceDesignPreview({
                 </span>
               </label>
             </div>
+
+            {isKleinunternehmer && (
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="invoice_compact_ku_amount"
+                  name="invoice_compact_ku_amount"
+                  checked={compactKuAmount}
+                  onChange={(e) => setCompactKuAmount(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
+                />
+                <label htmlFor="invoice_compact_ku_amount" className="text-sm text-slate-700">
+                  Bezug als eine Zeile „Betrag Bezug“ (Kleinunternehmer)
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    Statt Nettobetrag, USt. 0 % und Bruttobetrag wird nur „Betrag Bezug“ ausgewiesen. Der Hinweis
+                    auf die Steuerbefreiung nach § 6 Abs. 1 Z 27 UStG bleibt als kleine Zeile darunter erhalten.
+                  </span>
+                </label>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-100">
               <p className="text-sm font-medium text-slate-800 mb-1">Bezeichnungen der Energie-Tabelle</p>

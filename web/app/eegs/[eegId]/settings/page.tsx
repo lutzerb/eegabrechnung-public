@@ -12,7 +12,8 @@ import { parseDecimalInput } from "@/lib/decimal-input";
 import { DeleteEEGSection } from "@/components/delete-eeg-section";
 import LogoUpload from "./LogoUpload";
 import NowcastFreigabe from "./NowcastFreigabe";
-import { getLoadPeakSettings, updateLoadPeakSettings } from "@/lib/api";
+import { getLoadPeakSettings, listPortalExtensions, updateLoadPeakSettings } from "@/lib/api";
+import PortalExtensions from "./PortalExtensions";
 import InvoiceDesignPreview from "./InvoiceDesignPreview";
 import InvoiceEmailTextFields from "./InvoiceEmailTextFields";
 import Link from "next/link";
@@ -130,6 +131,15 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
   const nowcast = await getNowcastStammdaten(session.accessToken!, eegId).catch(() => null);
   const nowcastFreigabe =
     activeTab === "nowcast" ? await getNowcastFreigabe(session.accessToken!, eegId).catch(() => null) : null;
+  let portalExtensions: Awaited<ReturnType<typeof listPortalExtensions>> | null = null;
+  let portalExtensionsError = false;
+  if (activeTab === "portal") {
+    try {
+      portalExtensions = await listPortalExtensions(session.accessToken!, eegId);
+    } catch {
+      portalExtensionsError = true;
+    }
+  }
 
   async function saveSettings(formData: FormData) {
     "use server";
@@ -241,6 +251,7 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
       invoice_show_monthly_breakdown: formData.get("invoice_show_monthly_breakdown") === "on",
       invoice_logo_scale: parseFloat(formData.get("invoice_logo_scale") as string) || 1.0,
       invoice_always_show_zaehlpunkt: formData.get("invoice_always_show_zaehlpunkt") === "on",
+      invoice_compact_ku_amount: formData.get("invoice_compact_ku_amount") === "on",
       invoice_chart_type: (formData.get("invoice_chart_type") as string) || "absolute",
       invoice_chart_title: (formData.get("invoice_chart_title") as string) || "",
       invoice_chart_color_community_bezug: (formData.get("invoice_chart_color_community_bezug") as string) || "#22c55e",
@@ -523,6 +534,11 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
               type="hidden"
               name="invoice_always_show_zaehlpunkt"
               value={(eeg as any).invoice_always_show_zaehlpunkt ? "on" : ""}
+            />
+            <input
+              type="hidden"
+              name="invoice_compact_ku_amount"
+              value={(eeg as any).invoice_compact_ku_amount ? "on" : ""}
             />
             <input type="hidden" name="invoice_chart_type" value={(eeg as any).invoice_chart_type || "absolute"} />
             <input type="hidden" name="invoice_chart_title" value={(eeg as any).invoice_chart_title || ""} />
@@ -1086,6 +1102,8 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
             initialShowMonthlyBreakdown={(eeg as any).invoice_show_monthly_breakdown !== false}
             initialLogoScale={(eeg as any).invoice_logo_scale || 1.0}
             initialAlwaysShowZaehlpunkt={(eeg as any).invoice_always_show_zaehlpunkt === true}
+            initialCompactKuAmount={(eeg as any).invoice_compact_ku_amount === true}
+            isKleinunternehmer={!eeg.use_vat}
             initialChartType={(eeg as any).invoice_chart_type || "absolute"}
             initialChartTitle={(eeg as any).invoice_chart_title || ""}
             initialChartColorCommunityBezug={(eeg as any).invoice_chart_color_community_bezug || "#22c55e"}
@@ -1817,6 +1835,15 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
 
       {activeTab === "nowcast" && nowcast && (
         <NowcastFreigabe eegId={eegId} status={nowcastFreigabe} istAdmin={session.role === "admin"} />
+      )}
+
+      {activeTab === "portal" && portalExtensions && (
+        <PortalExtensions eegId={eegId} extensions={portalExtensions} isAdmin={session.role === "admin"} />
+      )}
+      {activeTab === "portal" && portalExtensionsError && (
+        <div className="mt-6 max-w-2xl p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          Portal-Erweiterungen konnten nicht geladen werden. Bitte die Seite neu laden.
+        </div>
       )}
 
       {/* Backup & Wiederherstellung — only in system tab */}

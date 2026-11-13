@@ -4,19 +4,24 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lutzerb/eegabrechnung/internal/auth"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
 	"github.com/lutzerb/eegabrechnung/internal/repository"
+	"github.com/lutzerb/eegabrechnung/internal/safepath"
 )
 
 // Backup section keys, shared between the ?sections= query param, the
@@ -369,18 +374,14 @@ type restoreSummary struct {
 //	@Security		BearerAuth
 //	@Router			/eegs/{eegID}/restore [post]
 func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
-	claims := auth.ClaimsFromContext(r.Context())
-	eegID, err := uuid.Parse(chi.URLParam(r, "eegID"))
-	if err != nil {
-		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
+	// Restore replaces data wholesale: administrators only.
+	_, eeg, ok := requireAdminEEGAccess(w, r, h.eegRepo)
+	if !ok {
 		return
 	}
-	if _, err := h.eegRepo.GetByID(r.Context(), eegID, claims.OrganizationID); err != nil {
-		jsonError(w, "EEG not found", http.StatusNotFound)
-		return
-	}
+	eegID := eeg.ID
 
-	if err := r.ParseMultipartForm(256 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 256<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}
@@ -428,6 +429,10 @@ func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	isFull := len(includedSet) == len(AllBackupSections)
 
 	backupEEGID := backup.EEG.ID
+	if err := validateBackupEEGIDs(&backup, backupEEGID); err != nil {
+		jsonError(w, "invalid backup file: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	summary, err := h.restoreInTx(r.Context(), eegID, backupEEGID, &backup, includedSet, isFull)
 	if err != nil {
 		slog.Error("restore failed", "eeg_id", eegID, "error", err)
@@ -557,13 +562,10 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 		return summary, fmt.Errorf("update EEG settings: %w", err)
 	}
 
-	// Remap helper: replace backupEEGID with targetEEGID.
-	remap := func(id uuid.UUID) uuid.UUID {
-		if id == backupEEGID {
-			return targetEEGID
-		}
-		return id
-	}
+	// Every restored row belongs to the target EEG. EEG IDs inside the file were verified by
+	// validateBackupEEGIDs, references to other rows are verified against the database below,
+	// so a backup can never create or modify rows of another EEG or organization.
+	_ = backupEEGID
 
 	// Restore members. On a full restore the rows were just deleted above, so a
 	// plain insert is correct. On a partial restore no delete ran (to avoid the
@@ -577,12 +579,13 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 					(id, eeg_id, mitglieds_nr, name1, name2, email, iban, strasse, plz, ort,
 					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at)
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-					m.ID, remap(m.EegID), m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
+					m.ID, targetEEGID, m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
 					m.Strasse, m.Plz, m.Ort, m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct,
 					m.Status, m.BeitrittsDatum, m.AustrittsDatum, m.CreatedAt,
 				)
 			} else {
-				_, err = tx.Exec(ctx, `INSERT INTO members
+				var ct pgconn.CommandTag
+				ct, err = tx.Exec(ctx, `INSERT INTO members
 					(id, eeg_id, mitglieds_nr, name1, name2, email, iban, strasse, plz, ort,
 					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at)
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
@@ -592,11 +595,15 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 						iban = EXCLUDED.iban, strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort,
 						business_role = EXCLUDED.business_role, uid_nummer = EXCLUDED.uid_nummer,
 						use_vat = EXCLUDED.use_vat, vat_pct = EXCLUDED.vat_pct, status = EXCLUDED.status,
-						beitritt_datum = EXCLUDED.beitritt_datum, austritt_datum = EXCLUDED.austritt_datum`,
-					m.ID, remap(m.EegID), m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
+						beitritt_datum = EXCLUDED.beitritt_datum, austritt_datum = EXCLUDED.austritt_datum
+					WHERE members.eeg_id = EXCLUDED.eeg_id`,
+					m.ID, targetEEGID, m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
 					m.Strasse, m.Plz, m.Ort, m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct,
 					m.Status, m.BeitrittsDatum, m.AustrittsDatum, m.CreatedAt,
 				)
+				if err == nil && ct.RowsAffected() == 0 {
+					err = errForeignRow
+				}
 			}
 			if err != nil {
 				return summary, fmt.Errorf("insert member %s: %w", m.ID, err)
@@ -608,18 +615,26 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 	// Restore meter points. Same full-vs-partial split as members, for the same
 	// reason (meter_points cascades into energy_readings/eeg_meter_participations).
 	if included[SectionMeterPoints] {
+		ids := make([]uuid.UUID, 0, len(backup.MeterPoints))
+		for _, mp := range backup.MeterPoints {
+			ids = append(ids, mp.MemberID)
+		}
+		if err := requireOwned(ctx, tx, "members", targetEEGID, ids); err != nil {
+			return summary, fmt.Errorf("meter_points: member_id: %w", err)
+		}
 		for _, mp := range backup.MeterPoints {
 			if isFull {
 				_, err = tx.Exec(ctx, `INSERT INTO meter_points
 					(id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell,
 					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort)
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-					mp.ID, mp.MemberID, remap(mp.EegID), mp.Zaehlpunkt, mp.Energierichtung,
+					mp.ID, mp.MemberID, targetEEGID, mp.Zaehlpunkt, mp.Energierichtung,
 					mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.CreatedAt,
 					mp.Strasse, mp.Plz, mp.Ort,
 				)
 			} else {
-				_, err = tx.Exec(ctx, `INSERT INTO meter_points
+				var ct pgconn.CommandTag
+				ct, err = tx.Exec(ctx, `INSERT INTO meter_points
 					(id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell,
 					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort)
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
@@ -628,11 +643,15 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 						energierichtung = EXCLUDED.energierichtung, verteilungsmodell = EXCLUDED.verteilungsmodell,
 						zugeteilte_menge_pct = EXCLUDED.zugeteilte_menge_pct, status = EXCLUDED.status,
 						registriert_seit = EXCLUDED.registriert_seit,
-						strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort`,
-					mp.ID, mp.MemberID, remap(mp.EegID), mp.Zaehlpunkt, mp.Energierichtung,
+						strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort
+					WHERE meter_points.eeg_id = EXCLUDED.eeg_id`,
+					mp.ID, mp.MemberID, targetEEGID, mp.Zaehlpunkt, mp.Energierichtung,
 					mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.CreatedAt,
 					mp.Strasse, mp.Plz, mp.Ort,
 				)
+				if err == nil && ct.RowsAffected() == 0 {
+					err = errForeignRow
+				}
 			}
 			if err != nil {
 				return summary, fmt.Errorf("insert meter_point %s: %w", mp.ID, err)
@@ -645,7 +664,7 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 					   SELECT 1 FROM meter_point_registration_periods
 					   WHERE eeg_id = $1 AND zaehlpunkt = $2 AND abgemeldet_am IS NULL
 					 )`,
-					remap(mp.EegID), mp.Zaehlpunkt, mp.ID, mp.RegistriertSeit, mp.ConsentID,
+					targetEEGID, mp.Zaehlpunkt, mp.ID, mp.RegistriertSeit, mp.ConsentID,
 				); err != nil {
 					return summary, fmt.Errorf("open registration period for meter_point %s: %w", mp.ID, err)
 				}
@@ -663,6 +682,15 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 				anyDefault = true
 			}
 		}
+		var memberIDs []uuid.UUID
+		for _, s := range backup.TariffSchedules {
+			if s.MemberID != nil {
+				memberIDs = append(memberIDs, *s.MemberID)
+			}
+		}
+		if err := requireOwned(ctx, tx, "members", targetEEGID, memberIDs); err != nil {
+			return summary, fmt.Errorf("tariff_schedules: member_id: %w", err)
+		}
 		for _, s := range backup.TariffSchedules {
 			isDefault := s.IsDefault
 			if !anyDefault && !legacyDefaultSet && s.MemberID == nil && s.IsActive {
@@ -675,7 +703,7 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 				 servicegebuehr_bezug_ct_kwh_override, servicegebuehr_einspeisung_ct_kwh_override,
 				 is_default)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-				s.ID, remap(s.EegID), s.MemberID, s.Name, s.Granularity, s.IsActive, s.CreatedAt,
+				s.ID, targetEEGID, s.MemberID, s.Name, s.Granularity, s.IsActive, s.CreatedAt,
 				s.FreeKwhOverride, s.DiscountPctOverride, s.MeterFeeEurOverride,
 				s.ParticipationFeeEurOverride, s.ZaehlpunktsGebuehrOverride,
 				s.ServicegebuehrBezugCtKwhOverride, s.ServicegebuehrEinspeisungCtKwhOverride,
@@ -731,7 +759,7 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 			_, err = tx.Exec(ctx, `INSERT INTO billing_runs
 				(id, eeg_id, period_start, period_end, status, created_at)
 				VALUES ($1,$2,$3,$4,$5,$6)`,
-				br.ID, remap(br.EegID), br.PeriodStart, br.PeriodEnd, br.Status, br.CreatedAt,
+				br.ID, targetEEGID, br.PeriodStart, br.PeriodEnd, br.Status, br.CreatedAt,
 			)
 			if err != nil {
 				return summary, fmt.Errorf("insert billing_run %s: %w", br.ID, err)
@@ -742,6 +770,19 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 
 	// Restore invoices.
 	if included[SectionInvoices] {
+		var memberIDs, runIDs []uuid.UUID
+		for _, inv := range backup.Invoices {
+			memberIDs = append(memberIDs, inv.MemberID)
+			if inv.BillingRunID != nil {
+				runIDs = append(runIDs, *inv.BillingRunID)
+			}
+		}
+		if err := requireOwned(ctx, tx, "members", targetEEGID, memberIDs); err != nil {
+			return summary, fmt.Errorf("invoices: member_id: %w", err)
+		}
+		if err := requireOwned(ctx, tx, "billing_runs", targetEEGID, runIDs); err != nil {
+			return summary, fmt.Errorf("invoices: billing_run_id: %w", err)
+		}
 		for _, inv := range backup.Invoices {
 			_, err = tx.Exec(ctx, `INSERT INTO invoices
 				(id, member_id, eeg_id, period_start, period_end, total_kwh, total_amount,
@@ -749,10 +790,10 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 				 pdf_path, storno_pdf_path, sent_at, invoice_number, status, billing_run_id,
 				 document_type, created_at)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-				inv.ID, inv.MemberID, remap(inv.EegID),
+				inv.ID, inv.MemberID, targetEEGID,
 				inv.PeriodStart, inv.PeriodEnd, inv.TotalKwh, inv.TotalAmount,
 				inv.NetAmount, inv.VatAmount, inv.VatPctApplied, inv.ConsumptionKwh, inv.GenerationKwh,
-				inv.PdfPath, inv.StornoPdfPath, inv.SentAt, inv.InvoiceNumber, inv.Status,
+				restoredInvoicePath(targetEEGID, inv.PdfPath), restoredInvoicePath(targetEEGID, inv.StornoPdfPath), inv.SentAt, inv.InvoiceNumber, inv.Status,
 				inv.BillingRunID, inv.DocumentType, inv.CreatedAt,
 			)
 			if err != nil {
@@ -764,12 +805,19 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 
 	// Restore participation records.
 	if included[SectionParticipations] {
+		ids := make([]uuid.UUID, 0, len(backup.Participations))
+		for _, p := range backup.Participations {
+			ids = append(ids, p.MeterPointID)
+		}
+		if err := requireOwned(ctx, tx, "meter_points", targetEEGID, ids); err != nil {
+			return summary, fmt.Errorf("participations: meter_point_id: %w", err)
+		}
 		for _, p := range backup.Participations {
 			_, err = tx.Exec(ctx, `INSERT INTO eeg_meter_participations
 				(id, eeg_id, meter_point_id, participation_factor, share_type,
 				 valid_from, valid_until, notes, created_at)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-				p.ID, remap(p.EegID), p.MeterPointID, p.ParticipationFactor, p.ShareType,
+				p.ID, targetEEGID, p.MeterPointID, p.ParticipationFactor, p.ShareType,
 				p.ValidFrom, p.ValidUntil, p.Notes, p.CreatedAt,
 			)
 			if err != nil {
@@ -781,6 +829,13 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 
 	// Restore energy readings.
 	if included[SectionReadings] {
+		ids := make([]uuid.UUID, 0, len(backup.Readings))
+		for _, rd := range backup.Readings {
+			ids = append(ids, rd.MeterPointID)
+		}
+		if err := requireOwned(ctx, tx, "meter_points", targetEEGID, ids); err != nil {
+			return summary, fmt.Errorf("readings: meter_point_id: %w", err)
+		}
 		for _, rd := range backup.Readings {
 			src := rd.Source
 			if src == "" {
@@ -807,4 +862,86 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 		return summary, err
 	}
 	return summary, nil
+}
+
+// errForeignRow is returned when a restore would overwrite a row that belongs to another EEG.
+var errForeignRow = errors.New("ID gehört zu einer anderen EEG")
+
+// validateBackupEEGIDs rejects backup files whose rows name any EEG other than the one the
+// backup was taken from. The caller always writes to the EEG named in the URL; foreign EEG IDs
+// inside the file are never legitimate.
+func validateBackupEEGIDs(b *EEGBackup, backupEEGID uuid.UUID) error {
+	bad := func(what string, id uuid.UUID) error {
+		if id != backupEEGID {
+			return fmt.Errorf("%s verweist auf eine fremde EEG", what)
+		}
+		return nil
+	}
+	for _, m := range b.Members {
+		if err := bad("Mitglied", m.EegID); err != nil {
+			return err
+		}
+	}
+	for _, mp := range b.MeterPoints {
+		if err := bad("Zählpunkt", mp.EegID); err != nil {
+			return err
+		}
+	}
+	for _, s := range b.TariffSchedules {
+		if err := bad("Tarifplan", s.EegID); err != nil {
+			return err
+		}
+	}
+	for _, br := range b.BillingRuns {
+		if err := bad("Abrechnungslauf", br.EegID); err != nil {
+			return err
+		}
+	}
+	for _, inv := range b.Invoices {
+		if err := bad("Rechnung", inv.EegID); err != nil {
+			return err
+		}
+	}
+	for _, p := range b.Participations {
+		if err := bad("Mehrfachteilnahme", p.EegID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requireOwned checks that every ID in ids is a row of table (members, meter_points or
+// billing_runs; fixed names, never user input) that belongs to the EEG. Called inside the
+// restore transaction, so rows inserted earlier in the same restore count as present.
+func requireOwned(ctx context.Context, tx pgx.Tx, table string, eegID uuid.UUID, ids []uuid.UUID) error {
+	uniq := make(map[uuid.UUID]struct{}, len(ids))
+	list := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if _, seen := uniq[id]; !seen {
+			uniq[id] = struct{}{}
+			list = append(list, id)
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE eeg_id = $1 AND id = ANY($2)", eegID, list).Scan(&n); err != nil {
+		return err
+	}
+	if n != len(list) {
+		return errors.New("Verweis auf einen Datensatz außerhalb dieser EEG")
+	}
+	return nil
+}
+
+// restoredInvoicePath keeps a PDF path from a backup only if it lies in the target EEG's invoice
+// directory. Backup files are untrusted input: a path like /proc/self/environ would otherwise be
+// served by the invoice download (or overwritten by PDF regeneration). Dropped paths simply mean
+// "no PDF stored"; the PDF can be regenerated.
+func restoredInvoicePath(eegID uuid.UUID, p string) string {
+	if p != "" && safepath.Within(filepath.Join(safepath.InvoiceDir(), eegID.String()), p) {
+		return p
+	}
+	return ""
 }

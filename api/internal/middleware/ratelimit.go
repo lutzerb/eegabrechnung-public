@@ -47,6 +47,29 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
+// Allow counts one request for an arbitrary key (e.g. a lower-cased mail address)
+// and reports whether it is within the limit. Same window logic as the IP middleware.
+func (rl *ipRateLimiter) Allow(key string) bool { return rl.allow(key) }
+
+// Exceeded reports, without counting, whether the key has used up its limit in the
+// current window (for limits that count failures only).
+func (rl *ipRateLimiter) Exceeded(key string) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	e, ok := rl.visitors[key]
+	return ok && time.Now().Before(e.windowEnd) && e.count >= rl.limit
+}
+
+// Refund gives back one request counted by Allow in the current window (a reserved attempt
+// that turned out not to count, e.g. a successful login).
+func (rl *ipRateLimiter) Refund(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if e, ok := rl.visitors[key]; ok && time.Now().Before(e.windowEnd) && e.count > 0 {
+		e.count--
+	}
+}
+
 // cleanup removes stale entries every 10 minutes to prevent unbounded growth.
 func (rl *ipRateLimiter) cleanup() {
 	ticker := time.NewTicker(10 * time.Minute)
@@ -89,17 +112,20 @@ func SetTrustProxyIPHeaders(v bool) { trustProxyIPHeaders = v }
 
 // clientIP extracts the client IP used as the rate-limit key.
 //
-// Order: CF-Connecting-IP (Cloudflare Tunnel); with TRUST_PROXY_IP_HEADERS also X-Real-IP and
-// the LAST entry of X-Forwarded-For (nginx appends to a client-supplied list, so only the last
-// entry is trustworthy — the first is freely choosable); finally RemoteAddr.
+// Only with TRUST_PROXY_IP_HEADERS (API reachable exclusively through proxies that set these
+// headers): CF-Connecting-IP, then X-Real-IP, then the LAST entry of X-Forwarded-For (nginx
+// appends to a client-supplied list, so only the last entry is trustworthy — the first is freely
+// choosable). CF-Connecting-IP used to be honored unconditionally, which let anybody who could
+// reach the API directly pick their own rate-limit bucket. Finally RemoteAddr.
 //
 // Without those headers every call coming through the Next.js proxy shows up with the web
-// container's IP, i.e. one shared bucket for all visitors.
+// container's IP, i.e. one shared bucket for all visitors; the web proxies forward the visitor
+// address in X-Real-IP, which TRUST_PROXY_IP_HEADERS=true makes use of.
 func clientIP(r *http.Request) string {
-	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
-		return strings.TrimSpace(ip)
-	}
 	if trustProxyIPHeaders {
+		if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
+		}
 		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
 			return ip
 		}

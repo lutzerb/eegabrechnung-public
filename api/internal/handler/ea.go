@@ -683,7 +683,7 @@ func (h *EAHandler) UploadBeleg(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
 		return
 	}
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 32<<20); err != nil {
 		jsonError(w, "parse form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -1237,7 +1237,7 @@ func (h *EAHandler) ImportBank(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid EEG ID", http.StatusBadRequest)
 		return
 	}
-	if err := r.ParseMultipartForm(16 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 16<<20); err != nil {
 		jsonError(w, "parse form: "+err.Error(), http.StatusBadRequest)
 		return
 	}

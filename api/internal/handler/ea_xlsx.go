@@ -28,7 +28,7 @@ func EASaldenlisteXLSX(rows []domain.EASaldenlisteEintrag, von, bis *time.Time) 
 		f.SetCellFloat(sheet, cellName(4, r), row.Einnahmen, 2, 64)
 		f.SetCellFloat(sheet, cellName(5, r), row.Ausgaben, 2, 64)
 		f.SetCellFloat(sheet, cellName(6, r), row.Saldo, 2, 64)
-		f.SetCellInt(sheet, cellName(7, r), row.AnzahlBuchungen)
+		f.SetCellInt(sheet, cellName(7, r), int64(row.AnzahlBuchungen))
 	}
 
 	if von != nil || bis != nil {

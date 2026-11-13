@@ -85,6 +85,7 @@ const eegCols = `e.id, organization_id, gemeinschaft_id, gemeinschaft_typ, netzb
 	report_chart_color_einnahmen, report_chart_color_gutschriften,
 	report_chart_color_member_einspeisung, report_chart_color_member_bezug,
 	onboarding_reminder_enabled,
+	invoice_compact_ku_amount,
 	e.created_at,
 	organizations.portal_base_url`
 
@@ -143,6 +144,7 @@ func (r *EEGRepository) scanEEG(row interface{ Scan(...any) error }, e *domain.E
 		&e.ReportChartColorEinnahmen, &e.ReportChartColorGutschriften,
 		&e.ReportChartColorMemberEinspeisung, &e.ReportChartColorMemberBezug,
 		&e.OnboardingReminderEnabled,
+		&e.InvoiceCompactKuAmount,
 		&e.CreatedAt,
 		&e.PortalBaseURL,
 	)
@@ -347,7 +349,8 @@ func (r *EEGRepository) Update(ctx context.Context, eeg *domain.EEG) error {
 	        report_chart_color_member_einspeisung=$118,
 	        report_chart_color_member_bezug=$119,
 	        kundenkonto_start=$120,
-	        onboarding_reminder_enabled=$121
+	        onboarding_reminder_enabled=$121,
+	        invoice_compact_ku_amount=$122
 	      WHERE id=$50 AND organization_id=$51`
 	// Note: logo_path and auto_billing_last_run_at are not updated via this method.
 	days := eeg.SepaPreNotificationDays
@@ -444,6 +447,7 @@ func (r *EEGRepository) Update(ctx context.Context, eeg *domain.EEG) error {
 		eeg.ReportChartColorMemberBezug,
 		eeg.KundenkontoStart,
 		eeg.OnboardingReminderEnabled,
+		eeg.InvoiceCompactKuAmount,
 	)
 	return err
 }
@@ -594,6 +598,20 @@ func (r *EEGRepository) GetByIDForUser(ctx context.Context, id, userID, orgID uu
 		return nil, fmt.Errorf("scan: %w", err)
 	}
 	return &e, nil
+}
+
+// HasAccess reports whether the EEG belongs to orgID and, unless userID is nil (administrators
+// see every EEG of their organization), is assigned to that user. A cheap existence check for the
+// route-level guard; the handlers still load what they need themselves.
+func (r *EEGRepository) HasAccess(ctx context.Context, id, orgID uuid.UUID, userID *uuid.UUID) (bool, error) {
+	var ok bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (
+	    SELECT 1 FROM eegs e
+	    WHERE e.id = $1 AND e.organization_id = $2
+	      AND ($3::uuid IS NULL OR EXISTS (
+	            SELECT 1 FROM user_eeg_assignments a WHERE a.user_id = $3 AND a.eeg_id = e.id)))`,
+		id, orgID, userID).Scan(&ok)
+	return ok, err
 }
 
 // GetByIDInternal fetches an EEG without org scoping — for internal service use only.

@@ -175,7 +175,7 @@ export default function ParticipationsClient({ eegId, initialParticipations, mpT
                 <input
                   type="number"
                   step="0.0001"
-                  min="0.0001"
+                  min="1"
                   max="100"
                   value={factor}
                   onChange={(e) => setFactor(e.target.value)}

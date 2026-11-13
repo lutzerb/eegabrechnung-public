@@ -130,6 +130,15 @@ func (r *MemberPortalRepository) ExchangeLinkToken(ctx context.Context, linkToke
 	return sessionToken, memberID, eegID, nil
 }
 
+// EndSession invalidates a session token on the server (logout). Unknown tokens are ignored.
+func (r *MemberPortalRepository) EndSession(ctx context.Context, sessionToken string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE member_portal_sessions SET session_expires_at = NOW()
+		WHERE session_token = $1 AND session_expires_at > NOW()
+	`, sessionToken)
+	return err
+}
+
 // FindBySessionToken validates a session token and returns member + eeg IDs.
 func (r *MemberPortalRepository) FindBySessionToken(ctx context.Context, sessionToken string) (memberID, eegID uuid.UUID, err error) {
 	err = r.db.QueryRow(ctx, `

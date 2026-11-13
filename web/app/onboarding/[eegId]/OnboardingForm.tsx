@@ -652,7 +652,7 @@ export default function OnboardingForm({
           zaehlpunkt: mp.zaehlpunkt.trim(),
           direction: mp.direction,
           ...(mp.direction === "GENERATION" && mp.generationType ? { generation_type: mp.generationType } : {}),
-          participation_factor: mp.participationFactor > 0 && mp.participationFactor <= 100 ? mp.participationFactor : 100,
+          participation_factor: mp.participationFactor >= 1 && mp.participationFactor <= 100 ? mp.participationFactor : 100,
           ...(mp.strasse.trim() ? { strasse: mp.strasse.trim() } : {}),
           ...(mp.plz.trim() ? { plz: mp.plz.trim() } : {}),
           ...(mp.ort.trim() ? { ort: mp.ort.trim() } : {}),

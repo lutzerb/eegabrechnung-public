@@ -128,6 +128,9 @@ type InvoiceTheme struct {
 	// covers only a single Zählpunkt (normally the heading is only shown for
 	// multi-ZP invoices, see showZPHeadings).
 	AlwaysShowZaehlpunkt bool
+	// CompactKuAmount: bei Kleinunternehmer-Bezug (kein USt-Ausweis) nur eine Zeile
+	// "Betrag Bezug" statt Netto/USt/Brutto (siehe drawKuCompactBezug).
+	CompactKuAmount bool
 	// ChartType selects the Verbrauchsentwicklungsgrafik variant: "absolute"
 	// (kWh bars, drawBarChartThemed) or "percentage" (100%-stacked Community-vs-
 	// Netz/Rest chart, drawPercentBarChartThemed).
@@ -256,6 +259,7 @@ func ThemeFromEEG(eeg *domain.EEG) InvoiceTheme {
 		theme.LogoScale = eeg.InvoiceLogoScale
 	}
 	theme.AlwaysShowZaehlpunkt = eeg.InvoiceAlwaysShowZaehlpunkt
+	theme.CompactKuAmount = eeg.InvoiceCompactKuAmount
 	if eeg.InvoiceChartType != "" {
 		theme.ChartType = eeg.InvoiceChartType
 	}
@@ -1838,23 +1842,29 @@ func GeneratePDFThemed(inv *domain.Invoice, eeg *domain.EEG, member *domain.Memb
 	theme.ln(pdf, 1)
 	pdf.SetFont("Theme", "", theme.size(0))
 
+	kuCompact := theme.CompactKuAmount && !vat.UseVat && vat.ConsumptionVatPct == 0
+
 	if vat.GenerationKwh > 0 {
-		pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Nettobetrag Bezug", "0", 0, "R", false, 0, "")
-		pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionNet), "0", 1, "R", false, 0, "")
-		if vat.ConsumptionVatPct > 0 {
-			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, fmt.Sprintf("USt. (%.0f %%) auf Bezug", vat.ConsumptionVatPct), "0", 0, "R", false, 0, "")
-			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionVatAmount), "0", 1, "R", false, 0, "")
+		if kuCompact {
+			drawKuCompactBezug(pdf, theme, colDesc+colKwh+colPrice, colAmount, vatH, vat.ConsumptionGross)
 		} else {
-			if vat.UseVat {
-				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %) auf Bezug", "0", 0, "R", false, 0, "")
+			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Nettobetrag Bezug", "0", 0, "R", false, 0, "")
+			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionNet), "0", 1, "R", false, 0, "")
+			if vat.ConsumptionVatPct > 0 {
+				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, fmt.Sprintf("USt. (%.0f %%) auf Bezug", vat.ConsumptionVatPct), "0", 0, "R", false, 0, "")
+				pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionVatAmount), "0", 1, "R", false, 0, "")
 			} else {
-				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %, steuerbefreit gem. § 6 Abs. 1 Z 27 UStG)", "0", 0, "R", false, 0, "")
+				if vat.UseVat {
+					pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %) auf Bezug", "0", 0, "R", false, 0, "")
+				} else {
+					pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %, steuerbefreit gem. § 6 Abs. 1 Z 27 UStG)", "0", 0, "R", false, 0, "")
+				}
+				pdf.CellFormat(colAmount, vatH, "0,00 €", "0", 1, "R", false, 0, "")
 			}
-			pdf.CellFormat(colAmount, vatH, "0,00 €", "0", 1, "R", false, 0, "")
+			pdf.SetFont("Theme", "B", theme.size(0))
+			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Bruttobetrag Bezug", "0", 0, "R", false, 0, "")
+			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionGross), "0", 1, "R", false, 0, "")
 		}
-		pdf.SetFont("Theme", "B", theme.size(0))
-		pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Bruttobetrag Bezug", "0", 0, "R", false, 0, "")
-		pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionGross), "0", 1, "R", false, 0, "")
 		pdf.SetFont("Theme", "", theme.size(0))
 
 		theme.ln(pdf, 1)
@@ -1896,24 +1906,33 @@ func GeneratePDFThemed(inv *domain.Invoice, eeg *domain.EEG, member *domain.Memb
 		}
 		drawThemedSaldoRow(pdf, colDesc+colKwh+colPrice+colAmount, inv, vat, theme)
 	} else {
-		pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Nettobetrag Bezug", "0", 0, "R", false, 0, "")
-		pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionNet), "0", 1, "R", false, 0, "")
-		if vat.ConsumptionVatPct > 0 {
-			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, fmt.Sprintf("USt. (%.0f %%)", vat.ConsumptionVatPct), "0", 0, "R", false, 0, "")
-			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionVatAmount), "0", 1, "R", false, 0, "")
-		} else {
-			if vat.UseVat {
-				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %)", "0", 0, "R", false, 0, "")
-			} else {
-				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %, steuerbefreit gem. § 6 Abs. 1 Z 27 UStG)", "0", 0, "R", false, 0, "")
+		if kuCompact {
+			// Ohne Werbebonus steht der Betrag schon in der Summenzeile darunter ("Betrag Bezug: …").
+			if vat.WerbebonusTotal > 0 {
+				drawKuCompactBezug(pdf, theme, colDesc+colKwh+colPrice, colAmount, vatH, vat.ConsumptionGross)
 			}
-			pdf.CellFormat(colAmount, vatH, "0,00 €", "0", 1, "R", false, 0, "")
+		} else {
+			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Nettobetrag Bezug", "0", 0, "R", false, 0, "")
+			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionNet), "0", 1, "R", false, 0, "")
+			if vat.ConsumptionVatPct > 0 {
+				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, fmt.Sprintf("USt. (%.0f %%)", vat.ConsumptionVatPct), "0", 0, "R", false, 0, "")
+				pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionVatAmount), "0", 1, "R", false, 0, "")
+			} else {
+				if vat.UseVat {
+					pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %)", "0", 0, "R", false, 0, "")
+				} else {
+					pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "USt. (0 %, steuerbefreit gem. § 6 Abs. 1 Z 27 UStG)", "0", 0, "R", false, 0, "")
+				}
+				pdf.CellFormat(colAmount, vatH, "0,00 €", "0", 1, "R", false, 0, "")
+			}
 		}
 		theme.ln(pdf, 2)
 		if vat.WerbebonusTotal > 0 {
 			pdf.SetFont("Theme", "B", theme.size(0))
-			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Bruttobetrag Bezug", "0", 0, "R", false, 0, "")
-			pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionGross), "0", 1, "R", false, 0, "")
+			if !kuCompact {
+				pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Bruttobetrag Bezug", "0", 0, "R", false, 0, "")
+				pdf.CellFormat(colAmount, vatH, formatAmount(vat.ConsumptionGross), "0", 1, "R", false, 0, "")
+			}
 			pdf.SetFont("Theme", "", theme.size(0))
 			theme.ln(pdf, 2)
 			pdf.CellFormat(colDesc+colKwh+colPrice, vatH, "Werbebonus (Mitglied geworben)", "0", 0, "R", false, 0, "")
@@ -1928,11 +1947,23 @@ func GeneratePDFThemed(inv *domain.Invoice, eeg *domain.EEG, member *domain.Memb
 			drawThemedTotalLine(pdf, totalLabel, theme)
 		} else {
 			label := fmt.Sprintf("Bruttobetrag Bezug: %s", formatAmount(inv.TotalAmount))
+			if kuCompact {
+				label = fmt.Sprintf("Betrag Bezug: %s", formatAmount(inv.TotalAmount))
+			}
 			if inv.TotalAmount < 0 {
 				label = fmt.Sprintf("Saldo (EEG zahlt an Sie): %s", formatAmount(-inv.TotalAmount))
 			}
 			drawThemedTotalLine(pdf, label, theme)
 		}
+	}
+
+	if kuCompact {
+		theme.ln(pdf, 2)
+		pdf.SetFont("Theme", "", theme.size(-1))
+		pdf.SetTextColor(90, 90, 90)
+		pdf.CellFormat(0, theme.h(5), "Steuerbefreit gem. § 6 Abs. 1 Z 27 UStG (Kleinunternehmerregelung)", "", 1, "L", false, 0, "")
+		pdf.SetTextColor(40, 40, 40)
+		pdf.SetFont("Theme", "", theme.size(0))
 	}
 
 	theme.ln(pdf, 4)
@@ -2521,4 +2552,14 @@ func GenerateStornorechnungThemed(inv *domain.Invoice, eeg *domain.EEG, member *
 		return nil, fmt.Errorf("storno pdf output error: %w", err)
 	}
 	return stornoBuf.Bytes(), nil
+}
+
+// drawKuCompactBezug renders the Kleinunternehmer variant of the Bezug summary:
+// a single bold "Betrag Bezug" row (enabled via InvoiceTheme.CompactKuAmount). The
+// § 6 Abs. 1 Z 27 UStG notice follows after the totals, before the Zahlungshinweis.
+func drawKuCompactBezug(pdf *fpdf.Fpdf, theme InvoiceTheme, labelW, amountW, h, amount float64) {
+	pdf.SetFont("Theme", "B", theme.size(0))
+	pdf.CellFormat(labelW, h, "Betrag Bezug", "0", 0, "R", false, 0, "")
+	pdf.CellFormat(amountW, h, formatAmount(amount), "0", 1, "R", false, 0, "")
+	pdf.SetFont("Theme", "", theme.size(0))
 }

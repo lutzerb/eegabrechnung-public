@@ -2,10 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
 )
@@ -42,8 +44,9 @@ func (r *ParticipationRepository) ListByEEG(ctx context.Context, eegID uuid.UUID
 	return list, rows.Err()
 }
 
-// ListByMeterPoint returns all participation records for a given meter point.
-func (r *ParticipationRepository) ListByMeterPoint(ctx context.Context, meterPointID uuid.UUID) ([]domain.EEGMeterParticipation, error) {
+// ListByMeterPoint returns all participation records for a given meter point of the given EEG.
+// Scoped by eeg_id so a meter point ID from another EEG/organization yields an empty list.
+func (r *ParticipationRepository) ListByMeterPoint(ctx context.Context, eegID, meterPointID uuid.UUID) ([]domain.EEGMeterParticipation, error) {
 	q := `SELECT id, eeg_id, meter_point_id, participation_factor, share_type, valid_from, valid_until, notes, created_at
 		  FROM eeg_meter_participations
 		  WHERE meter_point_id = $1
@@ -87,25 +90,31 @@ func (r *ParticipationRepository) GetActiveForPeriod(ctx context.Context, eegID,
 	return &p, nil
 }
 
-// Create inserts a new participation record.
+// Create inserts a new participation record. The meter point must belong to p.EegID,
+// otherwise ErrMeterPointNotInEEG is returned (no cross-tenant links).
 func (r *ParticipationRepository) Create(ctx context.Context, p *domain.EEGMeterParticipation) error {
 	q := `INSERT INTO eeg_meter_participations
 		  (eeg_id, meter_point_id, participation_factor, share_type, valid_from, valid_until, notes)
-		  VALUES ($1, $2, $3, $4, $5, $6, $7)
+		  SELECT $1, $2, $3, $4, $5, $6, $7
+		  WHERE EXISTS (SELECT 1 FROM meter_points WHERE id = $2 AND eeg_id = $1)
 		  RETURNING id, created_at`
-	return r.db.QueryRow(ctx, q,
+	err := r.db.QueryRow(ctx, q,
 		p.EegID, p.MeterPointID, p.ParticipationFactor, p.ShareType,
 		p.ValidFrom, p.ValidUntil, p.Notes,
 	).Scan(&p.ID, &p.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMeterPointNotInEEG
+	}
+	return err
 }
 
 // Update modifies an existing participation record.
 func (r *ParticipationRepository) Update(ctx context.Context, p *domain.EEGMeterParticipation) error {
 	q := `UPDATE eeg_meter_participations
 		  SET participation_factor=$1, share_type=$2, valid_from=$3, valid_until=$4, notes=$5
-		  WHERE id=$6`
+		  WHERE id=$6 AND eeg_id=$7`
 	cmd, err := r.db.Exec(ctx, q,
-		p.ParticipationFactor, p.ShareType, p.ValidFrom, p.ValidUntil, p.Notes, p.ID,
+		p.ParticipationFactor, p.ShareType, p.ValidFrom, p.ValidUntil, p.Notes, p.ID, p.EegID,
 	)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
@@ -116,10 +125,17 @@ func (r *ParticipationRepository) Update(ctx context.Context, p *domain.EEGMeter
 	return nil
 }
 
-// Delete removes a participation record by ID.
-func (r *ParticipationRepository) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM eeg_meter_participations WHERE id=$1`, id)
-	return err
+// Delete removes a participation record by ID, scoped to the EEG.
+// Returns an error if no record of that EEG matches.
+func (r *ParticipationRepository) Delete(ctx context.Context, eegID, id uuid.UUID) error {
+	cmd, err := r.db.Exec(ctx, `DELETE FROM eeg_meter_participations WHERE id=$1 AND eeg_id=$2`, id, eegID)
+	if err != nil {
+		return err
+	}
+	if cmd.RowsAffected() == 0 {
+		return fmt.Errorf("participation record not found")
+	}
+	return nil
 }
 
 // UpsertFactor sets the open-ended participation factor for a meter point in an EEG.

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -82,7 +83,7 @@ func (h *ParticipationHandler) ListByMeterPoint(w http.ResponseWriter, r *http.R
 		jsonError(w, "invalid meter point ID", http.StatusBadRequest)
 		return
 	}
-	list, err := h.repo.ListByMeterPoint(r.Context(), mpID)
+	list, err := h.repo.ListByMeterPoint(r.Context(), eegID, mpID)
 	if err != nil {
 		jsonError(w, "failed to list participations", http.StatusInternalServerError)
 		return
@@ -96,7 +97,7 @@ func (h *ParticipationHandler) ListByMeterPoint(w http.ResponseWriter, r *http.R
 // participationRequest is the body for creating/updating a participation.
 type participationRequest struct {
 	MeterPointID        string  `json:"meter_point_id"`
-	ParticipationFactor float64 `json:"participation_factor"` // 0.0001–100
+	ParticipationFactor float64 `json:"participation_factor"` // 1–100
 	ShareType           string  `json:"share_type"`
 	ValidFrom           string  `json:"valid_from"`  // YYYY-MM-DD
 	ValidUntil          string  `json:"valid_until"` // YYYY-MM-DD or empty
@@ -145,8 +146,8 @@ func (h *ParticipationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "meter_point_id is required", http.StatusBadRequest)
 		return
 	}
-	if req.ParticipationFactor <= 0 || req.ParticipationFactor > 100 {
-		jsonError(w, "participation_factor must be between 0 and 100", http.StatusBadRequest)
+	if req.ParticipationFactor < 1 || req.ParticipationFactor > 100 {
+		jsonError(w, "participation_factor must be between 1 and 100", http.StatusBadRequest)
 		return
 	}
 	validFrom, err := time.Parse("2006-01-02", req.ValidFrom)
@@ -176,6 +177,10 @@ func (h *ParticipationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.Create(r.Context(), p); err != nil {
+		if errors.Is(err, repository.ErrMeterPointNotInEEG) {
+			jsonError(w, "meter point not found", http.StatusNotFound)
+			return
+		}
 		jsonError(w, "failed to create participation", http.StatusInternalServerError)
 		return
 	}
@@ -227,8 +232,8 @@ func (h *ParticipationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.ParticipationFactor <= 0 || req.ParticipationFactor > 100 {
-		jsonError(w, "participation_factor must be between 0 and 100", http.StatusBadRequest)
+	if req.ParticipationFactor < 1 || req.ParticipationFactor > 100 {
+		jsonError(w, "participation_factor must be between 1 and 100", http.StatusBadRequest)
 		return
 	}
 	validFrom, err := time.Parse("2006-01-02", req.ValidFrom)
@@ -258,6 +263,10 @@ func (h *ParticipationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.Update(r.Context(), p); err != nil {
+		if err.Error() == "participation record not found" {
+			jsonError(w, "participation not found", http.StatusNotFound)
+			return
+		}
 		jsonError(w, "failed to update participation", http.StatusInternalServerError)
 		return
 	}
@@ -297,7 +306,11 @@ func (h *ParticipationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid participation ID", http.StatusBadRequest)
 		return
 	}
-	if err := h.repo.Delete(r.Context(), id); err != nil {
+	if err := h.repo.Delete(r.Context(), eegID, id); err != nil {
+		if err.Error() == "participation record not found" {
+			jsonError(w, "participation not found", http.StatusNotFound)
+			return
+		}
 		jsonError(w, "failed to delete participation", http.StatusInternalServerError)
 		return
 	}

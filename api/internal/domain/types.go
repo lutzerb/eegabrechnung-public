@@ -267,6 +267,9 @@ type EEG struct {
 	// even when the invoice covers only a single Zählpunkt (see
 	// InvoiceTheme.AlwaysShowZaehlpunkt / showZPHeadings in pdf_theme.go).
 	InvoiceAlwaysShowZaehlpunkt bool `json:"invoice_always_show_zaehlpunkt"`
+	// Kleinunternehmer-EEG (UseVat=false) im "individuell"-Design: statt Netto/USt 0 %/Brutto
+	// nur eine Zeile "Betrag Bezug" (mit § 6 Z 27-Hinweis), siehe InvoiceTheme.CompactKuAmount.
+	InvoiceCompactKuAmount bool `json:"invoice_compact_ku_amount"`
 	// Which Verbrauchsentwicklungsgrafik the "individuell" design shows: "absolute"
 	// (default, kWh bar chart) or "percentage" (100%-stacked Community-vs-Netz/Rest
 	// chart, see InvoiceTheme.ChartType / drawPercentBarChartThemed in pdf_theme.go).
@@ -962,4 +965,26 @@ func AllowsMultiNetzbetreiber(typ string) bool {
 		return true
 	}
 	return false
+}
+
+// InvoiceLine ist eine strukturierte Position einer Rechnung/Gutschrift (Migration 20261105120000).
+// Gutschrift-Positionen (Einspeisung, Werbebonus) tragen negative Beträge; die Summe aller
+// net_amount-Werte einer Rechnung entspricht invoices.net_amount. Altrechnungen haben keine Positionen.
+type InvoiceLine struct {
+	ID            uuid.UUID      `json:"id"`
+	InvoiceID     uuid.UUID      `json:"invoice_id"`
+	Pos           int            `json:"pos"`
+	Kind          string         `json:"kind"`
+	Side          string         `json:"side"` // consumption | generation | other
+	Description   string         `json:"description"`
+	Quantity      *float64       `json:"quantity,omitempty"`
+	Unit          string         `json:"unit"`
+	UnitPrice     *float64       `json:"unit_price,omitempty"`
+	UnitPriceUnit string         `json:"unit_price_unit"`
+	NetAmount     float64        `json:"net_amount"`
+	VatPct        float64        `json:"vat_pct"`
+	VatAmount     float64        `json:"vat_amount"`
+	PeriodFrom    *time.Time     `json:"period_from,omitempty"`
+	PeriodTo      *time.Time     `json:"period_to,omitempty"`
+	Meta          map[string]any `json:"meta,omitempty"`
 }

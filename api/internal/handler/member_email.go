@@ -157,7 +157,7 @@ func (h *MemberEmailHandler) SendCampaign(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 32<<20); err != nil {
 		jsonError(w, "invalid form data", http.StatusBadRequest)
 		return
 	}

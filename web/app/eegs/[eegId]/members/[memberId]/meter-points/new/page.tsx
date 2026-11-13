@@ -126,7 +126,8 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
     if (edaAnmeldung) {
       const validFrom = formData.get("eda_valid_from") as string;
       const factorStr = formData.get("eda_participation_factor") as string;
-      const participationFactor = factorStr ? parseFloat(factorStr) : 100;
+      const parsedFactor = factorStr ? parseFloat(factorStr) : 100;
+      const participationFactor = parsedFactor >= 1 && parsedFactor <= 100 ? parsedFactor : 100;
 
       try {
         await fetch(`${API}/api/v1/eegs/${eegId}/eda/anmeldung`, {

@@ -176,7 +176,7 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 32<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}
@@ -314,7 +314,7 @@ func (h *ImportHandler) PreviewEnergieDaten(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 64<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}
@@ -426,7 +426,7 @@ func (h *ImportHandler) ImportEnergieDaten(w http.ResponseWriter, r *http.Reques
 		mode = "overwrite"
 	}
 
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
+	if err := parseMultipartLimited(w, r, 64<<20); err != nil {
 		jsonError(w, "failed to parse multipart form", http.StatusBadRequest)
 		return
 	}

@@ -19,6 +19,10 @@
  * `api/internal/middleware/ratelimit.go`.
  */
 export function clientIP(request: Request): string {
+  // Cloudflare (Tunnel) setzt die Besucher-Adresse selbst; hat Vorrang wie in der Go-API.
+  const cf = request.headers.get("cf-connecting-ip");
+  if (cf && cf.trim() !== "") return cf.trim();
+
   const real = request.headers.get("x-real-ip");
   if (real && real.trim() !== "") return real.trim();
 
@@ -30,4 +34,12 @@ export function clientIP(request: Request): string {
   }
 
   return "unknown";
+}
+
+/**
+ * Header für Aufrufe an die Go-API, damit deren Rate-Limits je Besucher statt je Web-Container
+ * zählen (die API wertet `X-Real-IP` nur mit `TRUST_PROXY_IP_HEADERS=true` aus).
+ */
+export function forwardedIPHeaders(request: Request): Record<string, string> {
+  return { "X-Real-IP": clientIP(request) };
 }

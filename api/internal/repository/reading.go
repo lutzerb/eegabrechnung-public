@@ -695,13 +695,16 @@ func (r *ReadingRepository) MissingIntervalDetails(ctx context.Context, eegID uu
 		    )
 		),
 		expected_days AS (
-		  SELECT amp.id AS mp_id, amp.zaehlpunkt,
-		         generate_series(
-		           (amp.effective_start AT TIME ZONE 'Europe/Vienna')::date,
-		           ((amp.effective_end - interval '1 second') AT TIME ZONE 'Europe/Vienna')::date,
-		           '1 day'::interval
-		         )::date AS day
-		  FROM active_mps amp
+		  -- expected_slots: real number of 15-min slots of that Vienna day (92 on the
+		  -- spring-forward day, 100 on the fall-back day, else 96)
+		  SELECT amp.id AS mp_id, amp.zaehlpunkt, d::date AS day,
+		         (EXTRACT(EPOCH FROM (timezone('Europe/Vienna', (d::date + 1)::timestamp) - timezone('Europe/Vienna', d::date::timestamp))) / 900)::int AS expected_slots
+		  FROM active_mps amp,
+		       generate_series(
+		         (amp.effective_start AT TIME ZONE 'Europe/Vienna')::date,
+		         ((amp.effective_end - interval '1 second') AT TIME ZONE 'Europe/Vienna')::date,
+		         '1 day'::interval
+		       ) AS d
 		  WHERE amp.effective_start < amp.effective_end
 		),
 		actual_per_day AS (
@@ -718,7 +721,7 @@ func (r *ReadingRepository) MissingIntervalDetails(ctx context.Context, eegID uu
 		SELECT ed.zaehlpunkt, ed.day::text
 		FROM expected_days ed
 		LEFT JOIN actual_per_day ap ON ap.mp_id = ed.mp_id AND ap.day = ed.day
-		WHERE COALESCE(ap.slot_count, 0) < 96
+		WHERE COALESCE(ap.slot_count, 0) < ed.expected_slots
 		ORDER BY ed.zaehlpunkt, ed.day
 	`
 	rows, err := r.db.Query(ctx, q, eegID, periodStart, periodEnd)

@@ -529,17 +529,17 @@ func (h *MemberHandler) Austritt(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Load the member
-	member, err := h.memberRepo.GetByID(ctx, memberID)
-	if err != nil {
-		jsonError(w, "member not found", http.StatusNotFound)
-		return
-	}
-
 	// Load the EEG (needed for EDA credentials + IDs)
 	eeg, err := h.eegRepo.GetByID(ctx, eegID, claims.OrganizationID)
 	if err != nil {
 		jsonError(w, "EEG not found", http.StatusNotFound)
+		return
+	}
+
+	// Load the member — must belong to this EEG (no cross-tenant access by member ID)
+	member, err := h.memberRepo.GetByID(ctx, memberID)
+	if err != nil || member.EegID != eeg.ID {
+		jsonError(w, "member not found", http.StatusNotFound)
 		return
 	}
 
@@ -671,7 +671,7 @@ func (h *MemberHandler) DownloadSepaMandat(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	member, err := h.memberRepo.GetByID(r.Context(), memberID)
-	if err != nil {
+	if err != nil || member.EegID != eeg.ID {
 		jsonError(w, "member not found", http.StatusNotFound)
 		return
 	}
@@ -701,9 +701,17 @@ func (h *MemberHandler) DownloadSepaMandat(w http.ResponseWriter, r *http.Reques
 //	@Security		BearerAuth
 //	@Router			/eegs/{eegID}/members/{memberID}/sepa-mandat/history [get]
 func (h *MemberHandler) GetSepaMandatHistory(w http.ResponseWriter, r *http.Request) {
+	_, eeg, ok := requireEEGAccess(w, r, h.eegRepo)
+	if !ok {
+		return
+	}
 	memberID, err := uuid.Parse(chi.URLParam(r, "memberID"))
 	if err != nil {
 		jsonError(w, "invalid member ID", http.StatusBadRequest)
+		return
+	}
+	if m, err := h.memberRepo.GetByID(r.Context(), memberID); err != nil || m.EegID != eeg.ID {
+		jsonError(w, "member not found", http.StatusNotFound)
 		return
 	}
 

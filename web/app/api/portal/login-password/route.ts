@@ -1,3 +1,4 @@
+import { forwardedIPHeaders } from "@/lib/client-ip";
 import { NextResponse } from "next/server";
 
 const API = process.env.API_INTERNAL_URL || "http://localhost:8080";
@@ -7,6 +8,7 @@ export async function POST(request: Request) {
   const res = await fetch(`${API}/api/v1/public/portal/login-password`, {
     method: "POST",
     headers: {
+      ...forwardedIPHeaders(request),
       "Content-Type": "application/json",
       // See request-link/route.ts — the API needs the original public domain to
       // resolve the correct organization for cross-tenant-safe member lookups.

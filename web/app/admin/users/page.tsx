@@ -3,7 +3,7 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { listUsers, deleteUser, type AdminUser } from "@/lib/api";
+import { listUsers, deleteUser, listAppBackends, type AdminUser } from "@/lib/api";
 import Link from "next/link";
 
 interface Props {
@@ -24,6 +24,8 @@ export default async function AdminUsersPage({ searchParams }: Props) {
   } catch (err: unknown) {
     error = (err as { message?: string }).message || "Fehler beim Laden der Benutzer.";
   }
+  // Link zu den App-Backends nur, wenn die App-Schnittstelle an der API eingeschaltet ist.
+  const appInterfaceOn = await listAppBackends(session.accessToken!).then(() => true).catch(() => false);
 
   async function deleteUserAction(formData: FormData) {
     "use server";
@@ -46,12 +48,22 @@ export default async function AdminUsersPage({ searchParams }: Props) {
           <h1 className="text-2xl font-bold text-slate-900">Benutzerverwaltung</h1>
           <p className="text-slate-500 mt-1">Benutzer anlegen, bearbeiten und Zugänge verwalten.</p>
         </div>
+        <div className="flex items-center gap-3">
+        {appInterfaceOn && (
+          <Link
+            href="/admin/app-backends"
+            className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+          >
+            App-Backends
+          </Link>
+        )}
         <Link
           href="/admin/users/new"
           className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors"
         >
           + Neuer Benutzer
         </Link>
+        </div>
       </div>
 
       {spSuccess && (

@@ -36,7 +36,9 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "8101:8080"
+      # Nur lokal erreichbar (SSH-Tunnel): Browser sprechen nie direkt mit der API, und ein
+      # öffentlich erreichbarer Port würde die Rate-Limits (Header-basierte Client-IP) aushebeln.
+      - "127.0.0.1:8101:8080"
     environment:
       DATABASE_URL: "postgres://${POSTGRES_USER:-eegabrechnung}:${POSTGRES_PASSWORD:-eegabrechnung}@eegabrechnung-postgres:5432/${POSTGRES_DB:-eegabrechnung}?sslmode=disable"
       # SECURITY: JWT_SECRET must be a strong random value in production.
@@ -53,6 +55,23 @@ services:
       TRUST_PROXY_IP_HEADERS: "${TRUST_PROXY_IP_HEADERS:-false}"
       # "true" = Now-Cast-Stammdaten und -Freigabe (Einstellungen › Now-Cast) einschalten; standardmäßig aus.
       NOWCAST_ENABLED: "${NOWCAST_ENABLED:-false}"
+      # App-Schnittstelle Stufe 1 (Tab „App verbinden“ im Portal); standardmäßig aus.
+      # APP_QR_PRIVKEY: ES256-Schlüssel (P-256) als PEM oder multibase, APP_QR_KID: kid im JWT-Header.
+      APP_INTERFACE_ENABLED: "${APP_INTERFACE_ENABLED:-false}"
+      APP_QR_KID: "${APP_QR_KID:-}"
+      APP_QR_PRIVKEY: "${APP_QR_PRIVKEY:-}"
+      APP_QR_TTL_SECONDS: "${APP_QR_TTL_SECONDS:-180}"
+      APP_IOS_URL: "${APP_IOS_URL:-}"
+      APP_ANDROID_URL: "${APP_ANDROID_URL:-}"
+      # Hosts, deren Rückruf-Adresse auch http und private Adressen nutzen darf (kommagetrennt).
+      APP_CALLBACK_ALLOWED_HOSTS: "${APP_CALLBACK_ALLOWED_HOSTS:-}"
+      # App-Links und PDF-Links für Apps (nur mit APP_INTERFACE_ENABLED):
+      # APP_IOS_APP_IDS "TEAMID.bundle.id,…", APP_ANDROID_PACKAGES "paket=FP|FP,…" (SHA-256 AA:BB:…),
+      # APP_INVOICE_URL_SIGNING_KEY mind. 32 Zeichen, APP_DISPLAY_NAME Name der App auf /app/pair.
+      APP_IOS_APP_IDS: "${APP_IOS_APP_IDS:-}"
+      APP_ANDROID_PACKAGES: "${APP_ANDROID_PACKAGES:-}"
+      APP_INVOICE_URL_SIGNING_KEY: "${APP_INVOICE_URL_SIGNING_KEY:-}"
+      APP_DISPLAY_NAME: "${APP_DISPLAY_NAME:-}"
     volumes:
       - eegabrechnung_invoice_data:/data/invoices
       - eegabrechnung_document_data:/data/documents
@@ -60,6 +79,35 @@ services:
     depends_on:
       eegabrechnung-postgres:
         condition: service_healthy
+
+  # Service-API (Abrechnung für externe Systeme): gleiches Image wie die API, aber nur der
+  # /api/v1/service-Router, ohne UI-Routen, Migrationen und Hintergrundjobs.
+  # Start: docker compose --profile service-api up -d eegabrechnung-service-api
+  # Schlüssel verwalten: docker compose exec eegabrechnung-api ./apikey create|list|revoke
+  eegabrechnung-service-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["./server"]
+    ports:
+      - "127.0.0.1:${SERVICE_API_PORT:-8102}:8080"
+    environment:
+      SERVICE_API_ONLY: "true"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-eegabrechnung}:${POSTGRES_PASSWORD:-eegabrechnung}@eegabrechnung-postgres:5432/${POSTGRES_DB:-eegabrechnung}?sslmode=disable"
+      CREDENTIAL_ENCRYPTION_KEY: "${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY must be set}"
+      PORT: "8080"
+      INVOICE_DIR: "/data/invoices"
+    volumes:
+      - eegabrechnung_invoice_data:/data/invoices
+      - eegabrechnung_document_data:/data/documents
+    depends_on:
+      eegabrechnung-postgres:
+        condition: service_healthy
+      eegabrechnung-api:
+        condition: service_started
+    profiles:
+      - service-api
 
   eegabrechnung-eda-worker:
     restart: unless-stopped
@@ -144,7 +192,8 @@ services:
     profiles:
       - test
 
-  # Demo-Reset Cron — runs reset-demo.sql nightly at 03:00 Vienna time.
+  # Demo-Reset Cron — legt die Demo (Organisation, Benutzer demo@demo.at / demo, Demo-EEG) beim Start an
+  # und setzt sie nightly um 03:00 Vienna time zurück. Nur dieses Profil erzeugt den Demo-Zugang.
   # Activate with: docker compose --profile demo up -d
   eegabrechnung-demo-reset:
     image: postgres:16-alpine
@@ -154,11 +203,12 @@ services:
       - ./scripts/reset-demo.sql:/reset-demo.sql:ro
       - ./scripts/demo-energy-data.sql:/demo-energy-data.sql:ro
     entrypoint: >
-      sh -c 'while true; do
+      sh -c 'first=1; while true; do
         now=$(TZ=Europe/Vienna date +"%H:%M");
-        if [ "$$now" = "03:00" ]; then
-          psql -h eegabrechnung-postgres -U ${POSTGRES_USER:-eegabrechnung} -d ${POSTGRES_DB:-eegabrechnung} -f /reset-demo.sql;
-          psql -h eegabrechnung-postgres -U ${POSTGRES_USER:-eegabrechnung} -d ${POSTGRES_DB:-eegabrechnung} -f /demo-energy-data.sql;
+        if [ "$$first" = "1" ] || [ "$$now" = "03:00" ]; then
+          psql -v ON_ERROR_STOP=1 -h eegabrechnung-postgres -U ${POSTGRES_USER:-eegabrechnung} -d ${POSTGRES_DB:-eegabrechnung} -f /reset-demo.sql &&
+          psql -v ON_ERROR_STOP=1 -h eegabrechnung-postgres -U ${POSTGRES_USER:-eegabrechnung} -d ${POSTGRES_DB:-eegabrechnung} -f /demo-energy-data.sql &&
+          first=0;
           sleep 60;
         fi;
         sleep 30;
@@ -204,6 +254,20 @@ services:
     restart: unless-stopped
     depends_on:
       - eegabrechnung-web
+
+  # Cloudflare Tunnel für die Service-API. Öffentlicher Hostname im Zero-Trust-Dashboard:
+  #   <hostname> → http://eegabrechnung-service-api:8080
+  # Token in .env: CLOUDFLARE_TUNNEL_TOKEN_SERVICE_API
+  cloudflared-service-api:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    profiles:
+      - service-api
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN_SERVICE_API}"
+    restart: unless-stopped
+    depends_on:
+      - eegabrechnung-service-api
 
   # Caddy reverse proxy — optional, useful for production or TLS termination
   # Activate with: docker compose --profile caddy up

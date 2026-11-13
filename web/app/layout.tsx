@@ -15,15 +15,17 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
+  // Abgelaufenes API-Token (session.error): kein Menü neben dem Loginformular anzeigen.
+  const signedIn = !!session && !session.error;
 
   return (
     <html lang="de">
       <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
         <SessionProvider session={session}>
           <div className="flex min-h-screen">
-            {session && <Nav session={session} />}
+            {signedIn && session && <Nav session={session} />}
             <main
-              className={`flex-1 ${session ? "sm:ml-64 ml-0 pt-14 sm:pt-0" : ""} flex flex-col`}
+              className={`flex-1 ${signedIn ? "sm:ml-64 ml-0 pt-14 sm:pt-0" : ""} flex flex-col`}
             >
               {children}
             </main>

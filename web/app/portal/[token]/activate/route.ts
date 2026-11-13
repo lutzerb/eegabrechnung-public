@@ -1,3 +1,4 @@
+import { forwardedIPHeaders } from "@/lib/client-ip";
 import { NextRequest, NextResponse } from "next/server";
 
 const API = process.env.API_INTERNAL_URL || "http://localhost:8080";
@@ -18,7 +19,7 @@ export async function POST(
 
   const res = await fetch(`${API}/api/v1/public/portal/exchange`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...forwardedIPHeaders(request) },
     body: JSON.stringify({ token }),
     cache: "no-store",
   });

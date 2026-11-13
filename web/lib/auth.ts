@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
+import { forwardedIPHeaders } from "@/lib/client-ip";
 
 declare module "next-auth" {
   interface Session {
@@ -22,12 +23,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         email: { label: "E-Mail", type: "email" },
         password: { label: "Passwort", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         if (!credentials?.email || !credentials?.password) return null;
         try {
           const res = await fetch(`${apiUrl}/api/v1/auth/login`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...(request ? forwardedIPHeaders(request) : {}),
+            },
             body: JSON.stringify({
               email: credentials.email,
               password: credentials.password,

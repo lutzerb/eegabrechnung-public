@@ -64,13 +64,13 @@ func BackfillSplitAmounts(ctx context.Context, db *pgxpool.Pool) error {
 	defer rows.Close()
 
 	type invoiceRow struct {
-		id, eegID, memberID          uuid.UUID
-		periodStart, periodEnd       time.Time
-		consumptionKwh, generationKwh float64
-		netAmount                    float64
-		bonusTotal                   float64
-		freeKwh, discountPct         float64
-		meterFeeEur, participationFeeEur float64
+		id, eegID, memberID                uuid.UUID
+		periodStart, periodEnd             time.Time
+		consumptionKwh, generationKwh      float64
+		netAmount                          float64
+		bonusTotal                         float64
+		freeKwh, discountPct               float64
+		meterFeeEur, participationFeeEur   float64
 		flatEnergyPrice, flatProducerPrice float64
 	}
 

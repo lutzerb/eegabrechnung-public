@@ -59,7 +59,7 @@ func classifyColumn(header string) colType {
 // and merged, deduplicating by (Zählpunkt, timestamp) — a plain single-NB export still has
 // just the one "Energiedaten" sheet and behaves exactly as before.
 func ParseEnergieDaten(path string) ([]domain.EnergyRow, error) {
-	f, err := excelize.OpenFile(path)
+	f, err := excelize.OpenFile(path, xlsxOptions)
 	if err != nil {
 		return nil, fmt.Errorf("open file: %w", err)
 	}

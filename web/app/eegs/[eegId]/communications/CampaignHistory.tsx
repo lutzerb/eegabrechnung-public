@@ -115,9 +115,13 @@ export default function CampaignHistory({ campaigns, eegId }: Props) {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-6">
-              <div
-                className="prose prose-sm max-w-none text-slate-800"
-                dangerouslySetInnerHTML={{ __html: selected.html_body }}
+              {/* Der Mail-Text ist nicht vertrauenswürdig (Backup-Restore, andere Admins): in einem
+                  Sandbox-iframe ohne Skripte und ohne Zugriff auf diese Seite anzeigen. */}
+              <iframe
+                title="Vorschau"
+                sandbox=""
+                srcDoc={selected.html_body}
+                className="w-full h-[60vh] border-0 bg-white"
               />
             </div>
           </div>

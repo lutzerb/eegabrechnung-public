@@ -1,3 +1,4 @@
+import { forwardedIPHeaders } from "@/lib/client-ip";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -11,6 +12,7 @@ export async function POST(request: Request) {
   const res = await fetch(`${API}/api/v1/public/portal/switch-eeg`, {
     method: "POST",
     headers: {
+      ...forwardedIPHeaders(request),
       "Content-Type": "application/json",
       "X-Portal-Session": sessionToken,
       "X-Tenant-Host": request.headers.get("host") || "",

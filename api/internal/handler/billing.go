@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -98,7 +97,8 @@ func (h *BillingHandler) RunBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Include the full last day in Vienna time
-	end = end.Add(24*time.Hour - time.Second)
+	// (calendar arithmetic, not +24h: DST days have 23 or 25 hours)
+	end = time.Date(end.Year(), end.Month(), end.Day()+1, 0, 0, 0, 0, viennaLoc).Add(-time.Second)
 
 	var memberIDs []uuid.UUID
 	for _, idStr := range req.MemberIDs {
@@ -268,18 +268,13 @@ func (h *BillingHandler) FinalizeBillingRun(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := h.billingRunRepo.Finalize(r.Context(), runID); err != nil {
+	if err := h.billingSvc.FinalizeRun(r.Context(), runID); err != nil {
 		if err.Error() == "billing run not found" {
 			jsonError(w, err.Error(), http.StatusNotFound)
 			return
 		}
 		jsonError(w, "failed to finalize billing run: "+err.Error(), http.StatusBadRequest)
 		return
-	}
-	// Flip any Werbebonus rows reserved against this run's invoices from pending to
-	// applied. Best-effort/non-fatal: the run is already finalized either way.
-	if err := h.referralBonusRepo.MarkAppliedForBillingRun(r.Context(), runID); err != nil {
-		slog.Error("failed to mark referral bonuses applied", "error", err, "billing_run_id", runID)
 	}
 
 	run, err = h.billingRunRepo.GetByID(r.Context(), runID)
@@ -366,42 +361,18 @@ func (h *BillingHandler) CancelBillingRun(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Get invoices to storno before cancelling
-	invoiceIDs, err := h.billingRunRepo.ListNonPaidInvoiceIDs(r.Context(), runID)
-	if err != nil {
-		jsonError(w, "failed to list invoices: "+err.Error(), http.StatusInternalServerError)
+	// Status vor der Storno-PDF-Erzeugung prüfen: sonst entstehen PDFs für Läufe, die
+	// ohnehin nicht storniert werden können (Draft → löschen, cancelled → schon erledigt).
+	switch run.Status {
+	case "cancelled":
+		jsonError(w, "billing run is already cancelled", http.StatusConflict)
+		return
+	case "draft":
+		jsonError(w, "draft billing runs cannot be cancelled — use delete instead", http.StatusConflict)
 		return
 	}
 
-	// Generate storno PDFs for each non-paid invoice
-	for _, invID := range invoiceIDs {
-		inv, err := h.invoiceRepo.GetByID(r.Context(), invID)
-		if err != nil {
-			continue
-		}
-		member, err := h.memberRepo.GetByID(r.Context(), inv.MemberID)
-		if err != nil {
-			continue
-		}
-		var pdfData []byte
-		if eeg.InvoiceDesign == "individuell" {
-			pdfData, err = invoice.GenerateStornorechnungThemed(inv, eeg, member, invoice.ThemeFromEEG(eeg))
-		} else {
-			pdfData, err = invoice.GenerateStornorechnung(inv, eeg, member)
-		}
-		if err != nil {
-			continue
-		}
-		pdfDir := fmt.Sprintf("/data/invoices/%s/storno", eeg.ID)
-		if err := os.MkdirAll(pdfDir, 0755); err == nil {
-			pdfPath := fmt.Sprintf("%s/%s.pdf", pdfDir, invID)
-			if err := os.WriteFile(pdfPath, pdfData, 0644); err == nil {
-				_ = h.invoiceRepo.UpdateStornoPdfPath(r.Context(), invID, pdfPath)
-			}
-		}
-	}
-
-	if err := h.billingRunRepo.Cancel(r.Context(), runID); err != nil {
+	if err := h.billingSvc.CancelRun(r.Context(), eeg, runID); err != nil {
 		if err.Error() == "billing run is already cancelled" {
 			jsonError(w, err.Error(), http.StatusConflict)
 			return
@@ -474,7 +445,7 @@ func (h *BillingHandler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 //	@Security		BearerAuth
 //	@Router			/eegs/{eegID}/invoices/{invoiceID}/sepa-return [patch]
 func (h *BillingHandler) SetSepaReturn(w http.ResponseWriter, r *http.Request) {
-	_, _, ok := requireEEGAccess(w, r, h.eegRepo)
+	_, eeg, ok := requireEEGAccess(w, r, h.eegRepo)
 	if !ok {
 		return
 	}
@@ -482,6 +453,11 @@ func (h *BillingHandler) SetSepaReturn(w http.ResponseWriter, r *http.Request) {
 	invoiceID, err := uuid.Parse(chi.URLParam(r, "invoiceID"))
 	if err != nil {
 		jsonError(w, "invalid invoice ID", http.StatusBadRequest)
+		return
+	}
+	// The invoice must belong to the EEG of the URL (no cross-tenant access by invoice ID).
+	if existing, err := h.invoiceRepo.GetByID(r.Context(), invoiceID); err != nil || existing.EegID != eeg.ID {
+		jsonError(w, "invoice not found", http.StatusNotFound)
 		return
 	}
 

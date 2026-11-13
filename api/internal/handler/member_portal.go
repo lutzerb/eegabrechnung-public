@@ -41,6 +41,24 @@ type MemberPortalHandler struct {
 
 	// Billing for the "bisher offener Betrag" card (SetBillingService).
 	billingSvc openBalanceBiller
+
+	// Per-member limit for portal extension tokens (SetPortalExtensionTokenLimit).
+	extensionTokenLimit portalKeyLimiter
+	// Tab „App verbinden“ (SetAppConnect); Standard: aus.
+	appConnect AppConnectConfig
+	// Per-member limit for new QR codes (SetAppConnectLimit).
+	appConnectLimit portalKeyLimiter
+
+	// Angebundene App-Backends und ihre Grenzen (SetAppBackends).
+	appBackends      *repository.AppBackendRepository
+	appBackendLimits AppBackendLimits
+	appLoginMails    chan appLoginMail
+
+	// Rückrufe an das App-Backend (SetAppCallbackPolicy).
+	appCallbackPolicy AppCallbackPolicy
+	appCallbackClient *http.Client
+	// Grenze für den öffentlichen PDF-Link je Rechnung (SetAppInvoicePDFLimit).
+	appInvoicePDFLimit appKeyLimiter
 }
 
 // NewMemberPortalHandler creates a MemberPortalHandler.
@@ -341,6 +359,23 @@ func (h *MemberPortalHandler) portalAuth(r *http.Request) (memberID, eegID uuid.
 	return mID, eID, true
 }
 
+// Logout handles POST /api/v1/public/portal/logout
+//
+//	@Summary		End the current portal session
+//	@Description	Invalidates the session token on the server. Always answers 204, also for unknown or expired tokens.
+//	@Tags			Mitgliederportal
+//	@Param			X-Portal-Session	header	string	true	"Portal session token"
+//	@Success		204
+//	@Router			/public/portal/logout [post]
+func (h *MemberPortalHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if token := r.Header.Get("X-Portal-Session"); token != "" {
+		if err := h.portalRepo.EndSession(r.Context(), token); err != nil {
+			slog.Error("portal logout failed", "error", err)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ListMyEEGs handles GET /api/v1/public/portal/eegs
 //
 //	@Summary		List the EEGs reachable from the current portal session
@@ -530,7 +565,12 @@ func (h *MemberPortalHandler) GetEnergy(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	h.writeMemberEnergy(w, r, memberID)
+}
 
+// writeMemberEnergy answers an energy query (from, to, granularity, include_l3) for one
+// member; shared by the portal and the app-backend endpoint.
+func (h *MemberPortalHandler) writeMemberEnergy(w http.ResponseWriter, r *http.Request, memberID uuid.UUID) {
 	fromStr := r.URL.Query().Get("from")
 	toStr := r.URL.Query().Get("to")
 	granularity := r.URL.Query().Get("granularity")
@@ -607,7 +647,12 @@ func (h *MemberPortalHandler) GetCommunityEnergy(w http.ResponseWriter, r *http.
 		jsonError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	h.writeCommunityEnergy(w, r, eegID)
+}
 
+// writeCommunityEnergy answers the EEG-wide energy query (only with
+// portal_show_community_stats); shared by the portal and the app-backend endpoint.
+func (h *MemberPortalHandler) writeCommunityEnergy(w http.ResponseWriter, r *http.Request, eegID uuid.UUID) {
 	eeg, err := h.eegRepo.GetByIDInternal(r.Context(), eegID)
 	if err != nil || eeg == nil {
 		jsonError(w, "not found", http.StatusNotFound)
@@ -682,6 +727,12 @@ func (h *MemberPortalHandler) GetInvoices(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	h.writeMemberInvoices(w, r, memberID, eegID)
+}
+
+// writeMemberInvoices lists the member's invoices (without drafts and cancelled ones);
+// shared by the portal and the app-backend endpoint.
+func (h *MemberPortalHandler) writeMemberInvoices(w http.ResponseWriter, r *http.Request, memberID, eegID uuid.UUID) {
 	invs, err := h.invoiceRepo.ListByMember(r.Context(), eegID, memberID)
 	if err != nil {
 		jsonError(w, "query error", http.StatusInternalServerError)
@@ -800,17 +851,26 @@ func (h *MemberPortalHandler) GetMeterPoints(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	mps, err := h.meterPointRepo.ListByMember(r.Context(), memberID)
+	result, err := h.memberMeterPoints(r.Context(), memberID, eegID)
 	if err != nil {
 		jsonError(w, "query error", http.StatusInternalServerError)
 		return
 	}
+	jsonOK(w, result)
+}
 
+// memberMeterPoints returns the member's meter points with today's participation factor;
+// shared by the portal and the app-backend endpoint.
+func (h *MemberPortalHandler) memberMeterPoints(ctx context.Context, memberID, eegID uuid.UUID) ([]portalMeterPoint, error) {
+	mps, err := h.meterPointRepo.ListByMember(ctx, memberID)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]portalMeterPoint, 0, len(mps))
 	today := time.Now().UTC()
 	for _, mp := range mps {
 		factor := 100.0
-		if p, err := h.participRepo.GetActiveForPeriod(r.Context(), eegID, mp.ID, today); err == nil {
+		if p, err := h.participRepo.GetActiveForPeriod(ctx, eegID, mp.ID, today); err == nil {
 			factor = p.ParticipationFactor
 		}
 		result = append(result, portalMeterPoint{
@@ -821,8 +881,7 @@ func (h *MemberPortalHandler) GetMeterPoints(w http.ResponseWriter, r *http.Requ
 			ParticipationFactor: factor,
 		})
 	}
-
-	jsonOK(w, result)
+	return result, nil
 }
 
 // ChangeParticipationFactor handles POST /api/v1/public/portal/change-factor

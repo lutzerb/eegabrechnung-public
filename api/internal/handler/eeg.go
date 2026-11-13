@@ -248,6 +248,7 @@ type eegRequest struct {
 	InvoiceEnergyLabelResteinspeisung            string  `json:"invoice_energy_label_resteinspeisung"`
 	InvoiceLogoScale                             float64 `json:"invoice_logo_scale"`
 	InvoiceAlwaysShowZaehlpunkt                  bool    `json:"invoice_always_show_zaehlpunkt"`
+	InvoiceCompactKuAmount                       bool    `json:"invoice_compact_ku_amount"`
 	InvoiceChartType                             string  `json:"invoice_chart_type"`
 	InvoiceChartTitle                            string  `json:"invoice_chart_title"`
 	InvoiceChartColorCommunityBezug              string  `json:"invoice_chart_color_community_bezug"`
@@ -926,6 +927,7 @@ func (h *EEGHandler) UpdateEEG(w http.ResponseWriter, r *http.Request) {
 		existing.InvoiceLogoScale = req.InvoiceLogoScale
 	}
 	existing.InvoiceAlwaysShowZaehlpunkt = req.InvoiceAlwaysShowZaehlpunkt
+	existing.InvoiceCompactKuAmount = req.InvoiceCompactKuAmount
 	if req.InvoiceChartType != "" {
 		existing.InvoiceChartType = req.InvoiceChartType
 	}
@@ -1097,7 +1099,7 @@ func (h *EEGHandler) UploadLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(4 << 20); err != nil { // 4 MB
+	if err := parseMultipartLimited(w, r, 4<<20); err != nil { // 4 MB
 		jsonError(w, "failed to parse form", http.StatusBadRequest)
 		return
 	}
@@ -1216,6 +1218,7 @@ type previewDesignRequest struct {
 	InvoiceShowMonthlyBreakdown                  bool    `json:"invoice_show_monthly_breakdown"`
 	InvoiceLogoScale                             float64 `json:"invoice_logo_scale"`
 	InvoiceAlwaysShowZaehlpunkt                  bool    `json:"invoice_always_show_zaehlpunkt"`
+	InvoiceCompactKuAmount                       bool    `json:"invoice_compact_ku_amount"`
 	InvoiceChartType                             string  `json:"invoice_chart_type"`
 	InvoiceChartTitle                            string  `json:"invoice_chart_title"`
 	InvoiceChartColorCommunityBezug              string  `json:"invoice_chart_color_community_bezug"`
@@ -1331,6 +1334,7 @@ func (h *EEGHandler) PreviewInvoiceDesign(w http.ResponseWriter, r *http.Request
 	previewEEG.InvoiceShowMonthlyBreakdown = req.InvoiceShowMonthlyBreakdown
 	previewEEG.InvoiceLogoScale = req.InvoiceLogoScale
 	previewEEG.InvoiceAlwaysShowZaehlpunkt = req.InvoiceAlwaysShowZaehlpunkt
+	previewEEG.InvoiceCompactKuAmount = req.InvoiceCompactKuAmount
 	previewEEG.InvoiceChartType = req.InvoiceChartType
 	previewEEG.InvoiceChartTitle = req.InvoiceChartTitle
 	previewEEG.InvoiceChartColorCommunityBezug = req.InvoiceChartColorCommunityBezug

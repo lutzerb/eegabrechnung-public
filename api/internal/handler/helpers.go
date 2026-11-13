@@ -148,3 +148,12 @@ func requireAdminEEGAccess(w http.ResponseWriter, r *http.Request, eegRepo *repo
 	}
 	return claims, eeg, true
 }
+
+// parseMultipartLimited parses a multipart upload and caps the WHOLE request body at maxBytes
+// (plus 1 MiB for the form fields). ParseMultipartForm's argument only bounds what is kept in
+// memory; the rest goes to temp files without any limit, and later io.ReadAll calls would load the
+// complete file into memory again. Parts above 8 MiB are spooled to disk.
+func parseMultipartLimited(w http.ResponseWriter, r *http.Request, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
+	return r.ParseMultipartForm(8 << 20)
+}

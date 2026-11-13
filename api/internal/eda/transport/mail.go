@@ -47,6 +47,9 @@ type MailTransport struct {
 
 // NewMailTransport creates a new MailTransport. Returns an error if required
 // credentials are missing, but the caller may decide to log and continue.
+// maxMailBytes caps how much of a single inbound mail part is read into memory.
+const maxMailBytes = 32 << 20
+
 func NewMailTransport(cfg MailConfig, log *slog.Logger) (*MailTransport, error) {
 	if cfg.IMAPHost == "" || cfg.IMAPUser == "" || cfg.IMAPPassword == "" {
 		return nil, fmt.Errorf("IMAP credentials not configured (EDA_IMAP_HOST, EDA_IMAP_USER, EDA_IMAP_PASSWORD)")
@@ -327,7 +330,7 @@ func (t *MailTransport) Poll(ctx context.Context) ([]*types.Message, error) {
 			}
 			switch it := item.(type) {
 			case imapclient.FetchItemDataBodySection:
-				data, readErr := io.ReadAll(it.Literal)
+				data, readErr := io.ReadAll(io.LimitReader(it.Literal, maxMailBytes))
 				if readErr == nil {
 					rawBody = data
 				}
@@ -609,7 +612,7 @@ func extractPartsFromMIME(raw []byte) (xmlPart, textPart string) {
 	}
 	mediaType, params, err := mime.ParseMediaType(ct)
 	if err != nil {
-		body, _ := io.ReadAll(msg.Body)
+		body, _ := io.ReadAll(io.LimitReader(msg.Body, maxMailBytes))
 		decoded := string(decodeMIMEPart(body, msg.Header.Get("Content-Transfer-Encoding")))
 		return xmlSearchString(decoded), ""
 	}
@@ -623,7 +626,7 @@ func extractPartsFromMIME(raw []byte) (xmlPart, textPart string) {
 			}
 			partCT := part.Header.Get("Content-Type")
 			partMediaType, _, _ := mime.ParseMediaType(partCT)
-			data, _ := io.ReadAll(part)
+			data, _ := io.ReadAll(io.LimitReader(part, maxMailBytes))
 			decoded := string(decodeMIMEPart(data, part.Header.Get("Content-Transfer-Encoding")))
 			if xml := xmlSearchString(decoded); xml != "" && xmlPart == "" {
 				xmlPart = xml
@@ -634,7 +637,7 @@ func extractPartsFromMIME(raw []byte) (xmlPart, textPart string) {
 		return xmlPart, textPart
 	}
 
-	body, _ := io.ReadAll(msg.Body)
+	body, _ := io.ReadAll(io.LimitReader(msg.Body, maxMailBytes))
 	decoded := string(decodeMIMEPart(body, msg.Header.Get("Content-Transfer-Encoding")))
 	if strings.HasPrefix(mediaType, "text/plain") {
 		return xmlSearchString(decoded), strings.TrimSpace(decoded)

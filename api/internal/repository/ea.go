@@ -997,6 +997,7 @@ func (r *EARepository) QueryInvoicesForImport(ctx context.Context, eegID uuid.UU
 			&eegUseVat, &pdfPath, &paidAt); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
+		pdfPath = ownInvoicePath(eegID, pdfPath)
 
 		// Format invoice number with EEG-configured prefix and digit count
 		var invoiceNrStr string

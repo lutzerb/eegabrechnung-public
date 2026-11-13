@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/lutzerb/eegabrechnung/internal/auth"
@@ -12,11 +13,23 @@ import (
 type AuthHandler struct {
 	userRepo *repository.UserRepository
 	secret   string
+	// failLimit counts failed logins per e-mail address (independent of the client IP, which
+	// can be rotated or shared); nil = off.
+	failLimit failureLimiter
+}
+
+// failureLimiter is the part of the rate limiter the login uses (see middleware.NewIPRateLimiter).
+type failureLimiter interface {
+	Exceeded(key string) bool
+	Allow(key string) bool
 }
 
 func NewAuthHandler(userRepo *repository.UserRepository, secret string) *AuthHandler {
 	return &AuthHandler{userRepo: userRepo, secret: secret}
 }
+
+// SetFailureLimit limits failed logins per e-mail address.
+func (h *AuthHandler) SetFailureLimit(l failureLimiter) { h.failLimit = l }
 
 // Login godoc
 // @Summary     Authenticate user
@@ -40,14 +53,27 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	failKey := strings.ToLower(strings.TrimSpace(req.Email))
+	if h.failLimit != nil && h.failLimit.Exceeded(failKey) {
+		w.Header().Set("Retry-After", "900")
+		jsonError(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		return
+	}
+	fail := func() {
+		if h.failLimit != nil {
+			h.failLimit.Allow(failKey)
+		}
+		jsonError(w, "invalid credentials", http.StatusUnauthorized)
+	}
+
 	user, err := h.userRepo.GetByEmail(r.Context(), req.Email)
 	if err != nil {
-		jsonError(w, "invalid credentials", http.StatusUnauthorized)
+		fail()
 		return
 	}
 
 	if !auth.CheckPassword(user.PasswordHash, req.Password) {
-		jsonError(w, "invalid credentials", http.StatusUnauthorized)
+		fail()
 		return
 	}
 

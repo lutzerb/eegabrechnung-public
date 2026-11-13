@@ -10,6 +10,13 @@ type claimsKey struct{}
 
 // Middleware validates our own HS256 JWT tokens.
 func Middleware(secret string) func(http.Handler) http.Handler {
+	return MiddlewareWithCheck(secret, nil)
+}
+
+// MiddlewareWithCheck is Middleware plus a liveness check on every request: a valid signature
+// alone must not keep a deleted user (or one whose role changed) logged in until the token expires.
+// check returns false when the account behind the claims no longer exists or no longer matches.
+func MiddlewareWithCheck(secret string, check func(ctx context.Context, c *Claims) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
@@ -22,6 +29,17 @@ func Middleware(secret string) func(http.Handler) http.Handler {
 			if err != nil {
 				http.Error(w, "invalid token", http.StatusUnauthorized)
 				return
+			}
+			if check != nil {
+				ok, err := check(r.Context(), claims)
+				if err != nil {
+					http.Error(w, "internal error", http.StatusInternalServerError)
+					return
+				}
+				if !ok {
+					http.Error(w, "invalid token", http.StatusUnauthorized)
+					return
+				}
 			}
 			ctx := context.WithValue(r.Context(), claimsKey{}, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -45,4 +63,10 @@ func RequireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ContextWithClaims returns ctx carrying claims, as Middleware does after validating a token.
+// Intended for tests of handlers and middleware that read ClaimsFromContext.
+func ContextWithClaims(ctx context.Context, c *Claims) context.Context {
+	return context.WithValue(ctx, claimsKey{}, c)
 }

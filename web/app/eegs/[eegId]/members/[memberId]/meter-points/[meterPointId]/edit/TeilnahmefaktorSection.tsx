@@ -103,7 +103,7 @@ export function TeilnahmefaktorSection({
             <div className="relative">
               <input
                 type="number"
-                min="0.001"
+                min="1"
                 max="100"
                 step="0.001"
                 required

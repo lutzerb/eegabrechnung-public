@@ -7,12 +7,10 @@ import (
 	"io"
 	"fmt"
 	"log/slog"
-	"math/big"
 	"net/http"
 	"net/smtp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -23,6 +21,7 @@ import (
 	"github.com/lutzerb/eegabrechnung/internal/mailutil"
 	"github.com/lutzerb/eegabrechnung/internal/netzbetreiber"
 	"github.com/lutzerb/eegabrechnung/internal/repository"
+	"github.com/lutzerb/eegabrechnung/internal/validate"
 )
 
 // OnboardingHandler handles public and admin onboarding endpoints.
@@ -866,7 +865,7 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 				}
 			}
 			factor := mp.ParticipationFactor
-			if factor <= 0 || factor > 100 {
+			if factor < 1 || factor > 100 {
 				factor = 100.0
 			}
 			createdMPs = append(createdMPs, meterPointCreated{id: mpID, zaehlpunkt: mp.Zaehlpunkt, participationFactor: factor, direction: direction})
@@ -2179,40 +2178,5 @@ func (h *OnboardingHandler) sendManualConfirmationEmail(req *domain.OnboardingRe
 	return invoice.SendLogged(context.Background(), h.emailLogRepo, smtpCfg, req.EegID, "onboarding_manual_confirm", req.Email, subject, nil, nil, []byte(msgBuilder.String()))
 }
 
-// validIBAN validates an IBAN using the ISO 13616 checksum algorithm.
-// Accepts AT and DE IBANs; strips spaces before validation.
-func validIBAN(raw string) bool {
-	iban := strings.ToUpper(strings.ReplaceAll(raw, " ", ""))
-	if len(iban) < 5 {
-		return false
-	}
-	country := iban[:2]
-	switch country {
-	case "AT":
-		if len(iban) != 20 {
-			return false
-		}
-	case "DE":
-		if len(iban) != 22 {
-			return false
-		}
-	default:
-		return false
-	}
-	// Move first 4 chars to end, then replace letters with digits (A=10 … Z=35)
-	rearranged := iban[4:] + iban[:4]
-	var numeric strings.Builder
-	for _, ch := range rearranged {
-		if unicode.IsDigit(ch) {
-			numeric.WriteRune(ch)
-		} else if ch >= 'A' && ch <= 'Z' {
-			fmt.Fprintf(&numeric, "%d", int(ch-'A')+10)
-		} else {
-			return false
-		}
-	}
-	n := new(big.Int)
-	n.SetString(numeric.String(), 10)
-	mod := new(big.Int).Mod(n, big.NewInt(97))
-	return mod.Int64() == 1
-}
+// validIBAN validates an IBAN (AT/DE, ISO 13616 checksum) — see validate.IBAN.
+func validIBAN(raw string) bool { return validate.IBAN(raw) }

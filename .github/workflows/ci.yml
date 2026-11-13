@@ -46,3 +46,27 @@ jobs:
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: scripts/check-migrations.sh
+
+  # Bekannte Schwachstellen in Abhängigkeiten: meldet, blockiert aber keine PRs (neue Advisories
+  # erscheinen unabhängig vom Code und sollen den Merge nicht zufällig verhindern).
+  vulncheck:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # go.mod nennt 1.26.0; für den Scan zählt die tatsächlich neueste Patch-Version
+          # (die Docker-Images ziehen sie ohnehin), sonst meldet govulncheck behobene Stdlib-Lücken.
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: api/go.sum
+      - name: govulncheck
+        working-directory: api
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (Produktionsabhängigkeiten, ab hoch)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

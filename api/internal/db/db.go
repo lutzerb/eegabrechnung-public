@@ -17,12 +17,26 @@ var migrationsFS embed.FS
 
 // Connect creates a pgx connection pool and runs migrations.
 func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return connect(ctx, dsn, true)
+}
+
+// ConnectNoMigrate creates a pgx connection pool without running migrations. Used by additional
+// containers of the same image (e.g. the service API) — migrations are owned by the main API.
+func ConnectNoMigrate(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return connect(ctx, dsn, false)
+}
+
+func connect(ctx context.Context, dsn string, migrate bool) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("pgxpool.New: %w", err)
 	}
 	if err := pool.Ping(ctx); err != nil {
 		return nil, fmt.Errorf("ping: %w", err)
+	}
+	if !migrate {
+		slog.Info("database connected (migrations skipped)")
+		return pool, nil
 	}
 	if err := runMigrations(dsn); err != nil {
 		return nil, fmt.Errorf("migrations: %w", err)

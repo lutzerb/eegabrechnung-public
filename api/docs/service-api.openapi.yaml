@@ -1,0 +1,2754 @@
+openapi: 3.1.0
+info:
+  title: Abrechnung als Service – API
+  version: 1.0.0-beta.1
+  summary: Service-API für die Anbindung von Fremdsystemen an die EEG-Abrechnung.
+  description: "**Beta.** Die Schnittstelle ist umgesetzt und im Testbetrieb; Feldnamen und Verhalten können sich bis zur\
+    \ Version 1.0 noch ändern. Rückmeldungen willkommen.\n\n## Grundprinzipien\n* **Datenhoheit beim Kunden.** Mitglieder,\
+    \ Zählpunkte und Tarife werden vom Kunden per idempotentem\n  Upsert (stabile `external_id`) übermittelt. Kein Direktzugriff\
+    \ auf unsere Datenbank.\n* **Einheit kWh.** Alle Energiewerte sind in **kWh** (Dezimalzahl, Punkt als Trenner). Keine\
+    \ Wh.\n* **Zeit.** Zeitstempel sind ISO-8601 mit Offset oder `Z` (echte Zeitpunkte). Kalendertage\n  (`period_start`,\
+    \ `gueltig_ab`, …) sind Tage in `Europe/Vienna`; `period_end` ist **inklusive**.\n* **Geld.** EUR, als Dezimalzahl. Preise\
+    \ in ct/kWh (netto), sofern nicht anders angegeben.\n* **Idempotenz.** Schreibende Aufrufe (`POST`) akzeptieren den Header\
+    \ `Idempotency-Key`.\n* **Asynchronität.** Die Abrechnung läuft im Hintergrund (`202 Accepted`); Abschluss per Webhook\
+    \ oder Polling.\n* **Mandantentrennung.** Ein API-Key gehört zu einer Organisation und optional zu genau einer EEG.\n\n\
+    ## Abrechnungsreihenfolge\nStammdaten → Messdaten → (Lückenprüfung) → Abrechnungslauf (`draft`) → Prüfen → `finalize`\
+    \ → Versand → Webhook → SEPA/PDF abrufen → Zahlungsrückmeldung.\n\n## Zugang\nHeader `X-API-Key: sk_test_…` bzw. `sk_live_…`\
+    \ (Schlüssel gelten für eine Organisation, optional für genau eine EEG; Rechte je Schlüssel über Scopes). Rate-Limit je\
+    \ Schlüssel, Standard 600 Anfragen/Minute (429 mit `Retry-After`). Ausschließlich HTTPS.\n\n## Versand\nRechnungen werden\
+    \ von uns per E-Mail versendet (SMTP-Zugang je Gemeinschaft, von uns eingerichtet und nicht per API änderbar). In Demo-Gemeinschaften\
+    \ (`sandbox: true`) wird nichts versendet.\n"
+  contact:
+    name: Technischer Ansprechpartner
+    url: https://api.eegwn.at
+servers:
+- url: https://api.eegwn.at/api/v1/service
+  description: Testbetrieb (Beta)
+security:
+- ApiKeyAuth: []
+tags:
+- name: Meta
+- name: EEG
+  description: Konfiguration der Energiegemeinschaft (Abrechnungsparameter)
+- name: Stammdaten
+  description: Mitglieder und Zählpunkte (Upsert)
+- name: Tarife
+- name: Messdaten
+- name: Abrechnung
+- name: Rechnungen
+- name: SEPA
+- name: Zahlungen
+- name: Webhooks
+paths:
+  /ping:
+    get:
+      tags:
+      - Meta
+      summary: Verbindungs- und Key-Test
+      description: Liefert Key-Metadaten (Scopes, zugängliche EEGs). Verbraucht kein Kontingent für Schreibaufrufe.
+      operationId: ping
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - organisation_id
+                - scopes
+                - eegs
+                properties:
+                  organisation_id:
+                    type: string
+                    format: uuid
+                  key_name:
+                    type: string
+                  scopes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Scope'
+                  eegs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        eeg_id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        sandbox:
+                          type: boolean
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs:
+    get:
+      tags:
+      - EEG
+      summary: Zugängliche Energiegemeinschaften auflisten
+      operationId: listEegs
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Eeg'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - EEG
+      summary: EEG-Konfiguration lesen
+      operationId: getEeg
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Eeg'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags:
+      - EEG
+      summary: EEG-Konfiguration teilweise ändern
+      description: 'Echtes PATCH (nicht angegebene Felder bleiben unverändert; `null` setzt auf Standard zurück, soweit erlaubt).
+
+        Erfordert Scope `master:write`. Änderungen wirken nur auf **künftige** Abrechnungsläufe.
+
+        Änderungen an `invoice_number_*` sind nach der ersten finalisierten Rechnung eingeschränkt (nur `*_start` erhöhen).
+
+        '
+      operationId: patchEeg
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EegConfig'
+      responses:
+        '200':
+          description: Aktualisierte Konfiguration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Eeg'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/sync-state:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Stammdaten
+      summary: Sync-Stand der Stammdaten
+      description: 'Liefert Zähler und Prüfsumme je Objektart sowie Zeitpunkt der letzten Änderung. Der Kunde kann damit
+
+        vor einem Abrechnungslauf prüfen, ob Stammdaten vollständig übernommen wurden.
+
+        '
+      operationId: getSyncState
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members:
+                    $ref: '#/components/schemas/SyncCounter'
+                  meter_points:
+                    $ref: '#/components/schemas/SyncCounter'
+                  tariff_plans:
+                    $ref: '#/components/schemas/SyncCounter'
+                  warnings:
+                    type: array
+                    description: Z. B. Zählpunkt ohne `registriert_seit`, Mitglied ohne IBAN, aktives Mitglied ohne Zählpunkt.
+                    items:
+                      $ref: '#/components/schemas/Warning'
+                  checksum:
+                    type: string
+                    description: Gesamtprüfsumme über Mitglieder, Zählpunkte und Tarifpläne; für `require_sync_checksum` beim
+                      Start eines Laufs.
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/members:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Stammdaten
+      summary: Mitglieder auflisten
+      operationId: listMembers
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/MemberStatus'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Member'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Stammdaten
+      summary: Mitglieder-Vollabgleich (Bulk-Upsert)
+      description: 'Upsert mehrerer Mitglieder (inkl. Zählpunkte) in einem Aufruf, max. 500 pro Request.
+
+        Mit `prune: true` werden Mitglieder, die **nicht** enthalten sind, auf `INACTIVE` gesetzt, sofern sie
+
+        keine offenen Rechnungen haben (nie gelöscht).
+
+        '
+      operationId: bulkUpsertMembers
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - members
+              properties:
+                prune:
+                  type: boolean
+                  default: false
+                dry_run:
+                  type: boolean
+                  default: false
+                members:
+                  type: array
+                  maxItems: 500
+                  items:
+                    $ref: '#/components/schemas/MemberUpsert'
+      responses:
+        '200':
+          description: Ergebnis je Mitglied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkResult'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/members/{memberExternalId}:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/MemberExternalId'
+    get:
+      tags:
+      - Stammdaten
+      summary: Mitglied lesen
+      description: Enthält Zählpunkte und den **wirksamen Tarif** (`effective_tariff`) mit Quelle.
+      operationId: getMember
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Stammdaten
+      summary: Mitglied anlegen oder aktualisieren (idempotent)
+      description: 'Vollständiger Datensatz je Mitglied (kein Delta). Die in `zaehlpunkte` enthaltene Liste ist maßgeblich:
+
+        neue Zählpunkte werden angelegt, geänderte aktualisiert, fehlende **nicht gelöscht** sondern (falls
+
+        `abgemeldet_am` fehlt) mit Warnung `zaehlpunkt_missing` markiert – Abmeldung erfolgt ausdrücklich über `abgemeldet_am`.
+
+
+        **IBAN-Änderung:** Das bisherige SEPA-Mandat wird archiviert; ohne neue `sepa_mandat`-Angaben gilt das Mandat als
+        nicht bestätigt.
+
+        '
+      operationId: upsertMember
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberUpsert'
+      responses:
+        '200':
+          description: Aktualisiert
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '201':
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Stammdaten
+      summary: Mitglied austreten lassen
+      description: 'Kein physisches Löschen. Setzt `status=INACTIVE` und `austritt_datum` (Pflicht im Query, Standard: heute).
+
+        Rechnungen und Historie bleiben erhalten. Es werden **keine** EDA-Prozesse ausgelöst.
+
+        '
+      operationId: deactivateMember
+      parameters:
+      - name: austritt_datum
+        in: query
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/tariff-plans:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Tarife
+      summary: Tarifpläne der EEG auflisten
+      operationId: listTariffPlans
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/TariffPlan'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/tariff-plans/{planExternalId}:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - name: planExternalId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 100
+    put:
+      tags:
+      - Tarife
+      summary: EEG-weiten Tarifplan anlegen/aktualisieren
+      description: 'Mehrere Pläne können parallel aktiv sein; genau einer ist der **Standardtarif** (`ist_standard: true`).
+
+        Der Standardtarif darf keine Gebühren-Overrides enthalten (Gebühren stehen in der EEG-Konfiguration).
+
+        Mitglieder werden über `tarifplan_external_id` am Mitglied zugewiesen; ohne Zuweisung gilt der Standardtarif.
+
+        `preise` ersetzen den gesamten Preisverlauf des Plans (Vollersatz).
+
+        '
+      operationId: upsertTariffPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TariffPlanUpsert'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TariffPlan'
+        default:
+          $ref: '#/components/responses/Error'
+        '201':
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TariffPlan'
+    delete:
+      tags:
+      - Tarife
+      summary: Tarifplan entfernen
+      description: Nicht möglich (409) für den Standardtarif oder Pläne mit zugewiesenen Mitgliedern.
+      operationId: deleteTariffPlan
+      responses:
+        '204':
+          description: Gelöscht
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      tags:
+      - Tarife
+      summary: Tarifplan lesen
+      operationId: getTariffPlan
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TariffPlan'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/members/{memberExternalId}/individual-tariff:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/MemberExternalId'
+    get:
+      tags:
+      - Tarife
+      summary: Individualtarif eines Mitglieds lesen
+      operationId: getIndividualTariff
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TariffPlan'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Tarife
+      summary: Individualtarif setzen (idempotent)
+      description: 'Pro Mitglied genau ein Individualtarif. Er hat Vorrang vor zugewiesenem Plan und Standardtarif.
+
+        Preise: erste Ebene mit eigenen Preisen gewinnt, sonst Rückfall auf EEG-Flachpreise. Gebühren-Overrides
+
+        gelten je Feld (`null` = nächste Ebene, `0` = befreit).
+
+        '
+      operationId: putIndividualTariff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TariffPlanUpsert'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TariffPlan'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Tarife
+      summary: Individualtarif entfernen (zurück auf Plan/Standardtarif)
+      operationId: deleteIndividualTariff
+      responses:
+        '204':
+          description: Entfernt
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/readings:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    post:
+      tags:
+      - Messdaten
+      summary: Messwerte (15-Minuten) übermitteln
+      description: 'Idempotenter Upsert über `(zaehlpunkt, zeitpunkt)`. Max. 20 000 Werte je Request, Body max. 8 MB.
+
+
+        **Semantik der Werte (alle kWh, pro 15-Min-Intervall; `zeitpunkt` = Intervallbeginn):**
+
+
+        | Feld | Bedeutung | Abrechnungsrelevant für |
+
+        |---|---|---|
+
+        | `gesamt_kwh` | optional: Gesamtbezug bzw. gesamte Erzeugung des Zählpunkts; fehlt er, wird der abrechnungsrelevante Wert als Gesamtwert gespeichert | nur Anzeige/Auswertung |
+
+        | `eigendeckung_kwh` | Bezug aus der Gemeinschaft (tatsächlich gedeckt) | **Bezug-Zählpunkte (Verbrauch)** |
+
+        | `gemeinschaft_kwh` | In die Gemeinschaft eingespeiste/zugeteilte Menge | **Einspeise-Zählpunkte (Erzeugung)** |
+
+        | `reststrom_kwh` | optional: Rest-Einspeisung ins Netz (Erzeuger) | nur Anzeige |
+
+
+        Alle vier Werte sollen geliefert werden, damit Rechnung/Auswertungen Netzbezug, Gemeinschaftsanteil und Einspeisung
+
+        ausweisen können. Fehlt ein nicht abrechnungsrelevanter Wert, wird er nicht erfunden (bleibt leer).
+
+
+        **Qualität:** `L1` gemessen, `L2` Ersatzwert, `L3` fehlerhaft (zählt als **fehlend**, wird nicht abgerechnet),
+
+        `L0` ohne Angabe. **Verwerfungen** (unbekannter Zählpunkt; Zeitpunkt vor `registriert_seit` oder nach `abgemeldet_am`)
+
+        werden nie still ignoriert, sondern im Response je Grund gezählt (`rejected`).
+
+        Der gesamte Request wird atomar übernommen (alles oder nichts), außer `partial: true`.
+
+        '
+      operationId: postReadings
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadingsRequest'
+            example:
+              mode: overwrite
+              readings:
+              - zaehlpunkt: AT0020000000000000000000012345678
+                zeitpunkt: '2026-06-01T00:00:00+02:00'
+                gesamt_kwh: 0.412
+                eigendeckung_kwh: 0.309
+                gemeinschaft_kwh: 0.355
+                qualitaet: L1
+      responses:
+        '200':
+          description: Verarbeitet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingsResult'
+        '413':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      tags:
+      - Messdaten
+      summary: Gespeicherte Messwerte abfragen
+      operationId: getReadings
+      parameters:
+      - name: zaehlpunkt
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: von
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: bis
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Reading'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/readings/coverage:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Messdaten
+      summary: Datenvollständigkeit je Zählpunkt prüfen
+      description: 'Gleiche Prüfung wie vor einem Abrechnungslauf: je aktivem Zählpunkt und Wiener Kalendertag müssen
+
+        alle Intervalle (96; 92/100 an Zeitumstellungstagen) ohne Qualität `L3` vorliegen.
+
+        '
+      operationId: getCoverage
+      parameters:
+      - name: period_start
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: period_end
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  complete:
+                    type: boolean
+                  gaps:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GapDetail'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Abrechnung
+      summary: Abrechnungsläufe auflisten
+      operationId: listBillingRuns
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/RunStatus'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/BillingRun'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Abrechnung
+      summary: Abrechnungslauf starten
+      description: "Startet die Abrechnung asynchron. Der Lauf entsteht als `draft` (Rechnungsnummern werden bereits vergeben!)\n\
+        und wird bei `auto_finalize: true` automatisch finalisiert (und optional versendet).\n\n**Prüfungen (synchron vor\
+        \ Annahme):**\n* `409 overlap` – überlappender, nicht stornierter Lauf gleichen Umfangs (Typ und Mitgliedermenge werden\
+        \ berücksichtigt;\n  `consumption_only` und `production_only` oder disjunkte Mitgliedermengen kollidieren nicht).\
+        \ Mit `force` übergehbar.\n* `422 data_gaps` – Lücken in den Messdaten (Details je Zählpunkt/Tag). Mit `force` übergehbar.\n\
+        * `422 no_readings` – keine Messdaten im Zeitraum.\n\n**Mitgliedsfenster:** Der Zeitraum wird je Mitglied auf `beitritt_datum`/`austritt_datum`\
+        \ begrenzt; inaktive Mitglieder\nohne Austrittsdatum und Mitglieder außerhalb des Zeitraums werden übersprungen.\n\
+        \n**`preview: true`:** rechnet vollständig, speichert aber nichts (keine Nummern, keine PDFs, keine Prüfungen auf\
+        \ Überlappung/Vollständigkeit)\nund liefert die Beträge synchron (`200`).\n\nEine `Idempotency-Key`-Wiederholung liefert\
+        \ den ursprünglichen Lauf zurück, statt einen zweiten zu starten.\n"
+      operationId: createBillingRun
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingRunRequest'
+            example:
+              period_start: '2026-06-01'
+              period_end: '2026-06-30'
+              billing_type: all
+              auto_finalize: true
+              send_invoices: true
+      responses:
+        '200':
+          description: 'Vorschau (nur bei `preview: true`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingPreview'
+        '202':
+          description: Angenommen
+          headers:
+            Location:
+              schema:
+                type: string
+              description: URL des Laufs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRun'
+        '409':
+          $ref: '#/components/responses/Overlap'
+        '422':
+          $ref: '#/components/responses/DataGaps'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - Abrechnung
+      summary: Status und Ergebnis eines Laufs
+      operationId: getBillingRun
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRun'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Abrechnung
+      summary: Entwurfslauf verwerfen
+      description: 'Nur `draft`. Verweigert (409), sobald eine Rechnung des Laufs versendet oder bezahlt wurde
+
+        (Rechnungsnummern dürfen nicht verloren gehen). Danach nur `cancel`.
+
+        '
+      operationId: deleteBillingRun
+      responses:
+        '204':
+          description: Gelöscht
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/finalize:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    post:
+      tags:
+      - Abrechnung
+      summary: Entwurfslauf freigeben
+      description: Nur `draft`. Setzt Status `finalized`, löst Werbebonus-Verbuchung aus, feuert `billing_run.finalized`.
+      operationId: finalizeBillingRun
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                send_invoices:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRun'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    post:
+      tags:
+      - Abrechnung
+      summary: Finalisierten Lauf stornieren
+      description: 'Nur `finalized`. Erzeugt für jede nicht bezahlte Rechnung ein Storno-PDF und setzt sie auf `cancelled`.
+
+        Bezahlte Rechnungen bleiben unberührt. Ein erneuter Lauf über den Zeitraum ist danach möglich.
+
+        '
+      operationId: cancelBillingRun
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRun'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/send:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    post:
+      tags:
+      - Rechnungen
+      summary: Rechnungen des Laufs per E-Mail versenden
+      description: 'Versand über den SMTP-Zugang der EEG. Temporäre Fehler (Provider-Limit, 4xx, Netzwerk) landen in einer
+
+        Warteschlange mit automatischem Wiederholen (Backoff 10 min → 12 h, Aufgabe nach 7 Tagen); endgültige Fehler
+
+        (5xx Empfänger) werden sofort als `failed` gemeldet. Rückgabe sofort (`202`), Ergebnis per Webhook `billing_run.sent`
+        (Zusammenfassung).
+
+        Nicht in Sandbox/Demo-EEGs.
+
+        '
+      operationId: sendBillingRunInvoices
+      responses:
+        '202':
+          description: Angenommen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued:
+                    type: integer
+                  skipped:
+                    type: integer
+                    description: Keine E-Mail-Adresse oder kein PDF
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/invoices:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Rechnungen eines Laufs
+      operationId: listRunInvoices
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/documents.zip:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Alle PDFs des Laufs als ZIP
+      operationId: downloadRunZip
+      responses:
+        '200':
+          description: ZIP
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/export.xlsx:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Rechnungsübersicht als XLSX
+      operationId: downloadRunXlsx
+      responses:
+        '200':
+          description: XLSX
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/sepa/direct-debit:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - SEPA
+      summary: SEPA-Lastschriftdatei (pain.008.001.02)
+      description: 'Einzug der Rechnungen. Voraussetzung: `iban`, `bic`, `sepa_creditor_id` der EEG; je Mitglied IBAN und
+        Mandat.
+
+        Fälligkeit = Erstellungsdatum + `sepa_pre_notification_days` (Standard 14). `EndToEndId` = Rechnungs-UUID ohne Bindestriche,
+
+        Mandatsreferenz = `mitglieds_nr`. Mitglieder ohne IBAN werden ausgelassen und in `X-Skipped-Count` bzw. `sepa-skipped`
+        gemeldet.
+
+        '
+      operationId: getSepaDirectDebit
+      responses:
+        '200':
+          description: pain.008 XML
+          headers:
+            X-Skipped-Count:
+              schema:
+                type: integer
+          content:
+            application/xml:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/billing-runs/{runId}/sepa/credit-transfer:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/RunId'
+    get:
+      tags:
+      - SEPA
+      summary: SEPA-Überweisungsdatei für Gutschriften (pain.001.001.03)
+      description: Auszahlung von Einspeisevergütungen/Gutschriften (negativer Saldo bzw. Dokumenttyp `credit_note`).
+      operationId: getSepaCreditTransfer
+      responses:
+        '200':
+          description: pain.001 XML
+          content:
+            application/xml:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Rechnungen filtern
+      operationId: listInvoices
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: member_external_id
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/InvoiceStatus'
+      - name: sepa_returned
+        in: query
+        schema:
+          type: boolean
+      - name: period_from
+        in: query
+        schema:
+          type: string
+          format: date
+      - name: period_to
+        in: query
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices/{invoiceId}:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/InvoiceId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Rechnung mit Positionen lesen
+      operationId: getInvoice
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetail'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices/{invoiceId}/pdf:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/InvoiceId'
+    get:
+      tags:
+      - Rechnungen
+      summary: Rechnungs-PDF
+      operationId: getInvoicePdf
+      parameters:
+      - name: variant
+        in: query
+        description: '`storno` liefert das Storno-PDF einer stornierten Rechnung.'
+        schema:
+          type: string
+          enum:
+          - invoice
+          - storno
+          default: invoice
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices/{invoiceId}/resend:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/InvoiceId'
+    post:
+      tags:
+      - Rechnungen
+      summary: Einzelne Rechnung erneut versenden
+      operationId: resendInvoice
+      responses:
+        '202':
+          description: Angenommen
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices/{invoiceId}/payment:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/InvoiceId'
+    put:
+      tags:
+      - Zahlungen
+      summary: Zahlungsstatus melden
+      description: 'Setzt die Rechnung auf `paid` (mit `paid_at`) oder macht dies rückgängig (`paid: false`).
+
+        Alternativ Kontoauszug-Upload (`/payments/camt053`).
+
+        '
+      operationId: putInvoicePayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - paid
+              properties:
+                paid:
+                  type: boolean
+                paid_at:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/invoices/{invoiceId}/sepa-return:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    - $ref: '#/components/parameters/InvoiceId'
+    put:
+      tags:
+      - Zahlungen
+      summary: Rücklastschrift melden
+      operationId: putSepaReturn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - return_at
+              properties:
+                return_at:
+                  type: string
+                  format: date
+                reason:
+                  type: string
+                  description: SEPA-Rückläufercode, z. B. AM04, MS03
+                note:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Zahlungen
+      summary: Rücklastschrift-Vermerk entfernen
+      operationId: deleteSepaReturn
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/payments/camt053:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    post:
+      tags:
+      - Zahlungen
+      summary: Kontoauszug (CAMT.053) für Zahlungsabgleich hochladen
+      description: 'Abgleich über `EndToEndId` = Rechnungs-UUID (ohne Bindestriche); Richtung (Eingang für Rechnung, Ausgang
+        für Gutschrift)
+
+        und Betrag (Toleranz 0,01 €) werden geprüft. Treffer werden `paid` mit Buchungsdatum als `paid_at`.
+
+        '
+      operationId: uploadCamt053
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matched:
+                    type: integer
+                  not_found:
+                    type: integer
+                  already_paid:
+                    type: integer
+                  direction_mismatch:
+                    type: integer
+                  amount_mismatch:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Error'
+  /eegs/{eegId}/payments/camt054:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    post:
+      tags:
+      - Zahlungen
+      summary: Rücklastschrift-Avis (CAMT.054) hochladen
+      operationId: uploadCamt054
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matched:
+                    type: integer
+                  not_found:
+                    type: integer
+                  already_returned:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks:
+    get:
+      tags:
+      - Webhooks
+      summary: Webhook-Endpunkte auflisten
+      operationId: listWebhooks
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Webhook'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Webhooks
+      summary: Webhook-Endpunkt anlegen
+      description: Das `secret` wird **nur in dieser Antwort** im Klartext zurückgegeben.
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookCreate'
+      responses:
+        '201':
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Webhook'
+                - type: object
+                  properties:
+                    secret:
+                      type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks/{webhookId}:
+    parameters:
+    - name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    patch:
+      tags:
+      - Webhooks
+      summary: Webhook ändern (URL, Ereignisse, aktiv)
+      operationId: patchWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookCreate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Webhooks
+      summary: Webhook löschen
+      operationId: deleteWebhook
+      responses:
+        '204':
+          description: Gelöscht
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks/{webhookId}/rotate-secret:
+    parameters:
+    - name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Webhooks
+      summary: Signatur-Secret erneuern
+      description: Das alte Secret bleibt 24 h parallel gültig (zusätzlicher Header `X-Webhook-Signature-Previous`).
+      operationId: rotateWebhookSecret
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks/{webhookId}/test:
+    parameters:
+    - name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Webhooks
+      summary: Test-Ereignis senden (`webhook.test`)
+      operationId: testWebhook
+      responses:
+        '202':
+          description: Gesendet
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks/{webhookId}/deliveries:
+    parameters:
+    - name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Webhooks
+      summary: Zustell-Protokoll (letzte 30 Tage)
+      operationId: listWebhookDeliveries
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/WebhookDelivery'
+        default:
+          $ref: '#/components/responses/Error'
+  /webhooks/{webhookId}/deliveries/{deliveryId}/redeliver:
+    parameters:
+    - name: webhookId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: deliveryId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Webhooks
+      summary: Zustellung erneut versuchen
+      operationId: redeliverWebhook
+      responses:
+        '202':
+          description: Erneut eingeplant
+        default:
+          $ref: '#/components/responses/Error'
+webhooks:
+  billingRunFinalized:
+    post:
+      summary: billing_run.finalized
+      description: 'Lauf abgeschlossen/freigegeben. Alle Ereignisse haben dieselbe Hülle (`WebhookEvent`) und werden mit
+
+        `X-Webhook-Signature: t=<unix>,v1=<hex(HMAC_SHA256(secret, t + "." + body))>` signiert. Empfänger antwortet 2xx
+
+        binnen 10 s; sonst Wiederholung nach 1 min, 5 min, 30 min, 2 h, 6 h (danach `failed` im Zustellprotokoll).
+
+        Zustellung ist *at least once* – `id` zur Duplikaterkennung verwenden. Reihenfolge ist nicht garantiert.
+
+        '
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEvent'
+      responses:
+        2XX:
+          description: Bestätigt
+  billingRunFailed:
+    post:
+      summary: billing_run.failed
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEvent'
+      responses:
+        2XX:
+          description: Bestätigt
+  invoiceSent:
+    post:
+      summary: invoice.sent / invoice.paid / invoice.returned
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEvent'
+      responses:
+        2XX:
+          description: Bestätigt
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: 'Persönlicher Schlüssel (`sk_live_…` / `sk_test_…`). Wird bei uns nur als Hash gespeichert, ist nach Erzeugung
+
+        einmalig sichtbar, rotierbar (zwei Schlüssel parallel) und trägt Scopes. Nur HTTPS.
+
+        '
+  parameters:
+    EegId:
+      name: eegId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MemberExternalId:
+      name: memberExternalId
+      in: path
+      required: true
+      description: Vom Kunden vergebene, stabile Mitglieds-ID (max. 100 Zeichen, eindeutig je EEG).
+      schema:
+        type: string
+        maxLength: 100
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Beliebiger eindeutiger String (z. B. UUID). Wiederholung innerhalb 24 h liefert die gespeicherte Antwort;
+        anderer Body zum selben Key → 422.
+      schema:
+        type: string
+        maxLength: 100
+  responses:
+    Error:
+      description: Fehler
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Bei 429
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Overlap:
+      description: Überlappender Abrechnungslauf
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+            - $ref: '#/components/schemas/Problem'
+            - type: object
+              properties:
+                existing_run_id:
+                  type: string
+                  format: uuid
+                existing_period_start:
+                  type: string
+                  format: date
+                existing_period_end:
+                  type: string
+                  format: date
+    DataGaps:
+      description: Unvollständige oder fehlende Messdaten
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+            - $ref: '#/components/schemas/Problem'
+            - type: object
+              properties:
+                gaps:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/GapDetail'
+  schemas:
+    Scope:
+      type: string
+      enum:
+      - master:read
+      - master:write
+      - readings:write
+      - readings:read
+      - billing:run
+      - billing:read
+      - invoices:send
+      - payments:write
+      - sepa:read
+      - webhooks:manage
+    Problem:
+      type: object
+      description: Einheitliches Fehlerformat (angelehnt an RFC 9457).
+      required:
+      - type
+      - title
+      - status
+      - code
+      properties:
+        type:
+          type: string
+          example: https://docs.example.invalid/errors/data_gaps
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: Maschinenlesbarer Code, siehe Fehlerkatalog im Konzept.
+          enum:
+          - unauthorized
+          - forbidden
+          - not_found
+          - validation_failed
+          - idempotency_conflict
+          - overlap
+          - data_gaps
+          - no_readings
+          - invalid_state
+          - rate_limited
+          - payload_too_large
+          - conflict
+          - stale_master_data
+          - internal
+        detail:
+          type: string
+        request_id:
+          type: string
+        errors:
+          type: array
+          description: Feldfehler bei `validation_failed`.
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                example: members[3].iban
+              message:
+                type: string
+        extra:
+          type: object
+          additionalProperties: true
+          description: Codespezifische Details, z. B. `gaps` bei data_gaps, `existing_run_id` bei overlap, `rejected`/`examples`
+            bei Messwerten.
+    Warning:
+      type: object
+      properties:
+        code:
+          type: string
+          example: zaehlpunkt_no_registration
+        message:
+          type: string
+        ref:
+          type: string
+          description: Betroffene external_id / Zählpunkt
+    Page:
+      type: object
+      properties:
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    SyncCounter:
+      type: object
+      properties:
+        count:
+          type: integer
+        checksum:
+          type: string
+    BulkResult:
+      type: object
+      properties:
+        created:
+          type: integer
+        updated:
+          type: integer
+        unchanged:
+          type: integer
+        deactivated:
+          type: integer
+        failed:
+          type: array
+          items:
+            type: object
+            properties:
+              external_id:
+                type: string
+              errors:
+                type: array
+                items:
+                  type: string
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Warning'
+    Eeg:
+      allOf:
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+          name:
+            type: string
+          gemeinschaft_typ:
+            type: string
+            enum:
+            - EEG
+            - GEA
+            - BEG
+            - P2P
+            - EVA
+          sandbox:
+            type: boolean
+      - $ref: '#/components/schemas/EegConfig'
+      - type: object
+        properties:
+          versand:
+            type: object
+            readOnly: true
+            description: Der E-Mail-Versand läuft über einen von uns eingerichteten SMTP-Zugang; er ist über die API nicht
+              änderbar.
+            properties:
+              smtp_konfiguriert:
+                type: boolean
+              absender:
+                type: string
+    EegConfig:
+      type: object
+      description: 'Abrechnungsrelevante Konfiguration. Anlage neuer EEGs erfolgt durch uns (Onboarding des Kunden), nicht
+        per API.
+
+        Preise der EEG sind der **Rückfall**, wenn kein Tarifplan Preise für einen Zeitpunkt enthält.
+
+        Ein JSON-`null` wird wie ein fehlendes Feld behandelt (unverändert).
+
+        '
+      properties:
+        display_name:
+          type: string
+          description: Anzeigename; auf Rechnungen/SEPA steht immer der rechtliche Name.
+        rechnungssteller:
+          type: object
+          properties:
+            strasse:
+              type: string
+            plz:
+              type: string
+            ort:
+              type: string
+            uid_nummer:
+              type: string
+        preise:
+          type: object
+          properties:
+            arbeitspreis_ct_kwh:
+              type: number
+              description: Bezug, netto – Rückfallpreis
+            einspeiseverguetung_ct_kwh:
+              type: number
+              description: Einspeisung – Rückfallpreis
+        umsatzsteuer:
+          type: object
+          properties:
+            ust_pflichtig:
+              type: boolean
+              description: false = Kleinunternehmer/keine USt auf Bezug
+            ust_satz_pct:
+              type: number
+              example: 20
+        gebuehren:
+          type: object
+          properties:
+            fixgebuehr_eur:
+              type: number
+            mitgliedsbeitrag_eur:
+              type: number
+            zaehlpunktsgebuehr_eur:
+              type: number
+              description: je aktivem Zählpunkt des Mitglieds
+            servicegebuehr_bezug_ct_kwh:
+              type: number
+            servicegebuehr_einspeisung_ct_kwh:
+              type: number
+            freikontingent_kwh:
+              type: number
+            rabatt_pct:
+              type: number
+            abrechnung:
+              type: string
+              enum:
+              - per_month
+              - per_invoice
+              description: per_month = je angefangenem Kalendermonat
+        gutschriften_fuer_erzeuger:
+          type: boolean
+          description: Reine Erzeuger erhalten Gutschrift statt Rechnung mit Minusbetrag
+        nummernkreise:
+          type: object
+          properties:
+            rechnung_prefix:
+              type: string
+            rechnung_stellen:
+              type: integer
+            rechnung_start:
+              type: integer
+            gutschrift_prefix:
+              type: string
+            gutschrift_stellen:
+              type: integer
+        sepa:
+          type: object
+          properties:
+            iban:
+              type: string
+            bic:
+              type: string
+            glaeubiger_id:
+              type: string
+            vorabinformation_tage:
+              type: integer
+              default: 14
+        zahlungshinweis:
+          type: object
+          properties:
+            modus:
+              type: string
+              enum:
+              - sepa_lastschrift
+              - ueberweisung
+              - custom
+              - none
+            text:
+              type: string
+              description: Nur bei custom; Platzhalter {betrag} {iban} {eeg_iban} {eeg_bic} {datum}
+        texte:
+          type: object
+          properties:
+            kopf:
+              type: string
+            fuss:
+              type: string
+            email_betreff:
+              type: string
+            email_text:
+              type: string
+              description: Platzhalter {{name}} {{rechnungsnummer}} {{betrag}} …
+            nachtext:
+              type: string
+              description: Text nach der Positionsliste.
+        ungleichgewicht_toleranz_promille:
+          type: number
+          default: 1
+    MemberStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - INACTIVE
+      description: Weitere interne Status (REGISTERED, NEW) werden vom Service nicht verwendet.
+    BusinessRole:
+      type: string
+      description: 'Steuerliche Rolle des Mitglieds; bestimmt die USt auf Einspeisung (Gutschrift/Vergütung):
+
+        `landwirt_pauschaliert` 13 %, `privat`/`gemeinde_hoheitlich` 0 %, übrige Rollen mit UID 20 % (Reverse Charge, Steuerschuld
+        EEG),
+
+        übrige Rollen ohne UID 0 % (Kleinunternehmer §6 Abs.1 Z27).
+
+        '
+      enum:
+      - privat
+      - kleinunternehmer
+      - verein
+      - landwirt_pauschaliert
+      - unternehmen
+      - gemeinde_bga
+      - gemeinde_hoheitlich
+    MemberUpsert:
+      type: object
+      required:
+      - external_id
+      - name1
+      properties:
+        external_id:
+          type: string
+          maxLength: 100
+        mitglieds_nr:
+          type: string
+          description: Optional; sonst fortlaufend vergeben. Dient als SEPA-Mandatsreferenz. Fehlend = bestehenden Wert behalten.
+        kundenkonto:
+          type: string
+          description: Frei vergebene Kundenkontonummer, eindeutig je EEG.
+        name1:
+          type: string
+        name2:
+          type: string
+        email:
+          type: string
+          format: email
+          description: Ohne E-Mail kein Versand (PDF-Pull weiterhin möglich).
+        strasse:
+          type: string
+        plz:
+          type: string
+        ort:
+          type: string
+        iban:
+          type: string
+          description: AT/DE, Prüfsumme (mod 97) wird geprüft.
+        business_role:
+          $ref: '#/components/schemas/BusinessRole'
+        uid_nummer:
+          type: string
+        status:
+          $ref: '#/components/schemas/MemberStatus'
+          description: Fehlend = bestehenden Wert behalten (beim Anlegen ACTIVE).
+        beitritt_datum:
+          type: string
+          format: date
+          description: Begrenzt das Abrechnungsfenster.
+        austritt_datum:
+          type: string
+          format: date
+          description: Begrenzt das Abrechnungsfenster.
+        tarifplan_external_id:
+          type:
+          - string
+          - 'null'
+          description: Zugewiesener aktiver EEG-Tarifplan; null/fehlend = Standardtarif.
+        sepa_mandat:
+          type: object
+          description: Nachweis des Mandats (das Partnersystem holt die Zustimmung des Mitglieds ein).
+          properties:
+            unterschrieben_am:
+              type: string
+              format: date-time
+            ip:
+              type: string
+            text:
+              type: string
+        zaehlpunkte:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeterPointUpsert'
+    MeterPointUpsert:
+      type: object
+      required:
+      - zaehlpunkt
+      - energierichtung
+      - registriert_seit
+      properties:
+        zaehlpunkt:
+          type: string
+          example: AT0020000000000000000000012345678
+          description: 33 Zeichen, unveränderlich.
+        energierichtung:
+          type: string
+          enum:
+          - CONSUMPTION
+          - GENERATION
+        erzeugungsart:
+          type: string
+          enum:
+          - PV
+          - Windkraft
+          - Wasserkraft
+          - Biomasse
+          - Sonstige
+        registriert_seit:
+          type: string
+          format: date
+          description: Pflicht. Messwerte vor diesem Tag werden abgewiesen und nicht abgerechnet.
+        abgemeldet_am:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Setzt das Ende der Teilnahme. Derselbe Zählpunkt kann danach bei einem anderen Mitglied neu angelegt
+            werden (Mieterwechsel); die Historie bleibt erhalten.
+        strasse:
+          type: string
+          description: Fehlend = unverändert, "" = leeren.
+        plz:
+          type: string
+          description: Fehlend = unverändert, "" = leeren.
+        ort:
+          type: string
+          description: Fehlend = unverändert, "" = leeren.
+        notizen:
+          type: string
+          description: Fehlend = unverändert, "" = leeren.
+    MeterPoint:
+      allOf:
+      - $ref: '#/components/schemas/MeterPointUpsert'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+    EffectiveTariff:
+      type: object
+      properties:
+        quelle:
+          type: string
+          enum:
+          - individualtarif
+          - zugewiesen
+          - standard
+          - keiner
+          description: keiner = kein Plan, es gelten die EEG-Flachpreise.
+        plan_name:
+          type: string
+    Member:
+      allOf:
+      - $ref: '#/components/schemas/MemberUpsert'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+          mitglieds_typ_abgeleitet:
+            type: string
+            enum:
+            - CONSUMER
+            - PRODUCER
+            - PROSUMER
+            description: Aus den Zählpunkt-Richtungen abgeleitet (nicht schreibbar).
+          effective_tariff:
+            $ref: '#/components/schemas/EffectiveTariff'
+          zaehlpunkte:
+            type: array
+            items:
+              $ref: '#/components/schemas/MeterPoint'
+          warnings:
+            type: array
+            items:
+              $ref: '#/components/schemas/Warning'
+            description: Hinweise des letzten Upserts (z. B. zaehlpunkt_missing, member_adopted).
+    TariffPrice:
+      type: object
+      required:
+      - gueltig_ab
+      - gueltig_bis
+      properties:
+        gueltig_ab:
+          type: string
+          format: date-time
+          description: Inklusive. Bei Jahres-/Monatsplänen Wiener Mitternacht.
+        gueltig_bis:
+          type: string
+          format: date-time
+          description: Exklusive.
+        arbeitspreis_ct_kwh:
+          type: number
+        einspeiseverguetung_ct_kwh:
+          type: number
+    TariffOverrides:
+      type: object
+      description: '`null`/fehlend = erbt von der nächsten Ebene (Plan → EEG), `0` = befreit.'
+      properties:
+        freikontingent_kwh:
+          type:
+          - number
+          - 'null'
+        rabatt_pct:
+          type:
+          - number
+          - 'null'
+        fixgebuehr_eur:
+          type:
+          - number
+          - 'null'
+        mitgliedsbeitrag_eur:
+          type:
+          - number
+          - 'null'
+        zaehlpunktsgebuehr_eur:
+          type:
+          - number
+          - 'null'
+        servicegebuehr_bezug_ct_kwh:
+          type:
+          - number
+          - 'null'
+        servicegebuehr_einspeisung_ct_kwh:
+          type:
+          - number
+          - 'null'
+    TariffPlanUpsert:
+      allOf:
+      - type: object
+        required:
+        - name
+        - preise
+        properties:
+          name:
+            type: string
+          granularitaet:
+            type: string
+            enum:
+            - annual
+            - monthly
+            - daily
+            - quarter_hour
+            default: monthly
+          ist_standard:
+            type: boolean
+            description: Nur EEG-weite Pläne; Standardtarif ist immer aktiv.
+          aktiv:
+            type: boolean
+            default: true
+            description: Freigegeben/zuweisbar (EEG-weite Pläne).
+          preise:
+            type: array
+            description: Vollersatz des Preisverlaufs. Überlappungen sind unzulässig (422).
+            items:
+              $ref: '#/components/schemas/TariffPrice'
+      - $ref: '#/components/schemas/TariffOverrides'
+    TariffPlan:
+      allOf:
+      - $ref: '#/components/schemas/TariffPlanUpsert'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+          zugewiesene_mitglieder:
+            type: integer
+          external_id:
+            type:
+            - string
+            - 'null'
+            description: null = nicht über die API angelegt.
+    ReadingQuality:
+      type: string
+      enum:
+      - L0
+      - L1
+      - L2
+      - L3
+      description: L1 gemessen, L2 Ersatzwert, L3 fehlerhaft (zählt als fehlend), L0 ohne Angabe.
+    Reading:
+      type: object
+      required:
+      - zaehlpunkt
+      - zeitpunkt
+      properties:
+        zaehlpunkt:
+          type: string
+        zeitpunkt:
+          type: string
+          format: date-time
+          description: Beginn des 15-Minuten-Intervalls, auf :00/:15/:30/:45 ausgerichtet.
+        gesamt_kwh:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+        eigendeckung_kwh:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+        gemeinschaft_kwh:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+        reststrom_kwh:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+        qualitaet:
+          $ref: '#/components/schemas/ReadingQuality'
+      description: 'Je Richtung des Zählpunkts gelten unterschiedliche Pflichtfelder. **Bezug** (CONSUMPTION): `eigendeckung_kwh`
+        (abrechnungsrelevant), `gemeinschaft_kwh` optional, `reststrom_kwh` nicht zulässig. **Einspeisung** (GENERATION):
+        `gemeinschaft_kwh` (abrechnungsrelevant), `reststrom_kwh` optional, `eigendeckung_kwh` nicht zulässig. `gesamt_kwh`
+        ist in beiden Fällen optional; fehlt er, wird der abrechnungsrelevante Wert als Gesamtwert gespeichert. Zeitpunkt
+        mit Offset (RFC 3339), auf :00/:15/:30/:45 ausgerichtet.'
+    ReadingsRequest:
+      type: object
+      required:
+      - readings
+      properties:
+        mode:
+          type: string
+          enum:
+          - overwrite
+          - skip
+          default: overwrite
+          description: skip = vorhandene Werte nicht überschreiben
+        dry_run:
+          type: boolean
+          default: false
+          description: Nur prüfen und zählen, nichts speichern.
+        partial:
+          type: boolean
+          default: false
+          description: Gültige Werte übernehmen, ungültige melden.
+        readings:
+          type: array
+          maxItems: 20000
+          items:
+            $ref: '#/components/schemas/Reading'
+    ReadingsResult:
+      type: object
+      properties:
+        received:
+          type: integer
+        inserted:
+          type: integer
+        updated:
+          type: integer
+        unchanged:
+          type: integer
+        skipped:
+          type: integer
+        rejected:
+          type: object
+          properties:
+            unknown_zaehlpunkt:
+              type: integer
+            before_registration:
+              type: integer
+            after_deregistration:
+              type: integer
+            invalid_timestamp:
+              type: integer
+            invalid_value:
+              type: integer
+            duplicate:
+              type: integer
+              description: Zählpunkt/Zeitpunkt im Request doppelt.
+        examples:
+          type: array
+          description: Bis zu 20 Beispiele abgewiesener Werte.
+          items:
+            type: object
+            properties:
+              zaehlpunkt:
+                type: string
+              zeitpunkt:
+                type: string
+                format: date-time
+              grund:
+                type: string
+        affected_period:
+          type: object
+          properties:
+            von:
+              type: string
+              format: date-time
+            bis:
+              type: string
+              format: date-time
+        dry_run:
+          type: boolean
+    GapDetail:
+      type: object
+      properties:
+        zaehlpunkt:
+          type: string
+        missing_days:
+          type: array
+          items:
+            type: string
+            format: date
+    RunStatus:
+      type: string
+      enum:
+      - queued
+      - running
+      - draft
+      - finalized
+      - failed
+      - cancelled
+    BillingRunRequest:
+      type: object
+      required:
+      - period_start
+      - period_end
+      properties:
+        period_start:
+          type: string
+          format: date
+        period_end:
+          type: string
+          format: date
+          description: Inklusive.
+        billing_type:
+          type: string
+          enum:
+          - all
+          - consumption_only
+          - production_only
+          default: all
+        member_external_ids:
+          type: array
+          items:
+            type: string
+          description: Leer/fehlend = alle Mitglieder. Mit Filter entfällt die Ungleichgewichtsprüfung.
+        force:
+          type: boolean
+          default: false
+          description: Überspringt Überlappungs- und Vollständigkeitsprüfung.
+        preview:
+          type: boolean
+          default: false
+          description: Rechnet nur die Beträge (ohne PDFs, ohne Speicherung) und antwortet synchron mit `BillingPreview`.
+        auto_finalize:
+          type: boolean
+          default: false
+        send_invoices:
+          type: boolean
+          default: false
+          description: Setzt auto_finalize voraus.
+        require_sync_checksum:
+          type: string
+          description: 'Optional: `checksum` aus sync-state; der Lauf wird abgelehnt (409 `stale_master_data`), wenn sich
+            Stammdaten seitdem geändert haben.'
+    ImbalanceWarning:
+      type: object
+      properties:
+        consumption_kwh:
+          type: number
+        generation_kwh:
+          type: number
+        diff_promille:
+          type: number
+        threshold_promille:
+          type: number
+    BillingRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        eeg_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        period_start:
+          type: string
+          format: date
+        period_end:
+          type: string
+          format: date
+        billing_type:
+          type: string
+          enum:
+          - all
+          - consumption_only
+          - production_only
+        member_external_ids:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        auto_finalize:
+          type: boolean
+        invoice_count:
+          type: integer
+        total_amount_eur:
+          type: number
+          description: Saldo brutto aller Dokumente
+        imbalance_warning:
+          oneOf:
+          - $ref: '#/components/schemas/ImbalanceWarning'
+          - type: 'null'
+        error:
+          oneOf:
+          - $ref: '#/components/schemas/Problem'
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        links:
+          type: object
+          properties:
+            self:
+              type: string
+            invoices:
+              type: string
+            documents_zip:
+              type: string
+            export_xlsx:
+              type: string
+            sepa_direct_debit:
+              type: string
+            sepa_credit_transfer:
+              type: string
+        send_invoices:
+          type: boolean
+        started_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        finished_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+        send:
+          type:
+          - object
+          - 'null'
+          description: Versandergebnis (sent, queued, skipped, failed).
+          properties:
+            sent:
+              type: integer
+            queued:
+              type: integer
+            skipped:
+              type: integer
+            failed:
+              type: integer
+    BillingPreview:
+      type: object
+      properties:
+        preview:
+          type: boolean
+        invoice_count:
+          type: integer
+        total_amount_eur:
+          type: number
+        imbalance_warning:
+          oneOf:
+          - $ref: '#/components/schemas/ImbalanceWarning'
+          - type: 'null'
+        warnings:
+          type: array
+          items:
+            type: string
+        invoices:
+          type: array
+          items:
+            type: object
+            properties:
+              member_external_id:
+                type: string
+              document_type:
+                type: string
+              consumption_kwh:
+                type: number
+              generation_kwh:
+                type: number
+              net_amount_eur:
+                type: number
+              vat_amount_eur:
+                type: number
+              total_amount_eur:
+                type: number
+              period_start:
+                type: string
+                format: date
+              period_end:
+                type: string
+                format: date
+    InvoiceStatus:
+      type: string
+      enum:
+      - draft
+      - pending
+      - sent
+      - paid
+      - cancelled
+    Invoice:
+      type: object
+      description: Dokument (Rechnung oder Gutschrift). Enthält bewusst keine Server-Dateipfade.
+      properties:
+        id:
+          type: string
+          format: uuid
+        billing_run_id:
+          type: string
+          format: uuid
+        member_external_id:
+          type: string
+        document_type:
+          type: string
+          enum:
+          - invoice
+          - credit_note
+        number:
+          type: string
+          example: INV-00042
+          description: Formatierte Nummer (Prefix + Stellen).
+        number_seq:
+          type: integer
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        period_start:
+          type: string
+          format: date
+          description: Je Mitglied begrenztes Fenster
+        period_end:
+          type: string
+          format: date
+        consumption_kwh:
+          type: number
+          description: Abgerechneter Bezug aus der Gemeinschaft
+        generation_kwh:
+          type: number
+          description: Abgerechnete Einspeisung in die Gemeinschaft
+        consumption_net_eur:
+          type: number
+          description: inkl. Gebühren und Servicegebühren
+        consumption_vat_pct:
+          type: number
+        consumption_vat_eur:
+          type: number
+        generation_net_eur:
+          type: number
+        generation_vat_pct:
+          type: number
+        generation_vat_eur:
+          type: number
+        referral_bonus_eur:
+          type: number
+          description: Werbebonus (Gutschrift, USt-frei)
+        net_eur:
+          type: number
+        vat_eur:
+          type: number
+        total_eur:
+          type: number
+          description: Saldo brutto; negativ = Auszahlung an das Mitglied
+        sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        paid_at:
+          type:
+          - string
+          - 'null'
+          format: date
+        sepa_return:
+          oneOf:
+          - type: 'null'
+          - type: object
+            properties:
+              return_at:
+                type: string
+                format: date
+              reason:
+                type: string
+              note:
+                type: string
+        links:
+          type: object
+          properties:
+            self:
+              type: string
+            pdf:
+              type: string
+            storno_pdf:
+              type:
+              - string
+              - 'null'
+    InvoiceLine:
+      type: object
+      properties:
+        art:
+          type: string
+          enum:
+          - bezug
+          - einspeisung
+          - fixgebuehr
+          - mitgliedsbeitrag
+          - zaehlpunktsgebuehr
+          - servicegebuehr_bezug
+          - servicegebuehr_einspeisung
+          - zusatzzaehler
+          - werbebonus
+        beschreibung:
+          type: string
+        menge_kwh:
+          type:
+          - number
+          - 'null'
+        menge:
+          type:
+          - number
+          - 'null'
+          description: Monate bzw. Zählpunkt-Monate
+        einheit:
+          type: string
+        einzelpreis:
+          type:
+          - number
+          - 'null'
+        preis_einheit:
+          type: string
+          description: ct/kWh oder EUR
+        netto_eur:
+          type: number
+          description: Gutschrift-Positionen (Einspeisung, Werbebonus) sind negativ; die Summe aller Positionen entspricht
+            net_eur.
+        ust_pct:
+          type: number
+        ust_eur:
+          type: number
+        zeitraum_von:
+          type:
+          - string
+          - 'null'
+          format: date
+        zeitraum_bis:
+          type:
+          - string
+          - 'null'
+          format: date
+        meta:
+          type: object
+          additionalProperties: true
+          description: 'z. B. bei bezug: gross_kwh, free_kwh, discount_pct'
+    InvoiceDetail:
+      allOf:
+      - $ref: '#/components/schemas/Invoice'
+      - type: object
+        properties:
+          positionen:
+            type: array
+            description: Strukturierte Positionen (nur für Rechnungen, die ab Einführung der Service-API erzeugt wurden).
+            items:
+              $ref: '#/components/schemas/InvoiceLine'
+    WebhookCreate:
+      type: object
+      required:
+      - url
+      - events
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Nur HTTPS; keine privaten IP-Bereiche.
+        eeg_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: null = alle EEGs des Keys
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+            - billing_run.queued
+            - billing_run.completed
+            - billing_run.finalized
+            - billing_run.failed
+            - billing_run.sent
+            - invoice.sent
+            - invoice.paid
+            - invoice.returned
+            - webhook.test
+        active:
+          type: boolean
+          default: true
+    Webhook:
+      allOf:
+      - $ref: '#/components/schemas/WebhookCreate'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+          created_at:
+            type: string
+            format: date-time
+          last_delivery_status:
+            type: string
+          secret:
+            type: string
+            readOnly: true
+            description: Nur in der Antwort auf Anlegen und rotate-secret.
+          previous_secret_valid_until:
+            type: string
+            format: date-time
+    WebhookEvent:
+      type: object
+      required:
+      - id
+      - event
+      - created_at
+      - eeg_id
+      - data
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Eindeutig je Ereignis; Wiederholungen tragen dieselbe id.
+        event:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        eeg_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          additionalProperties: true
+          description: Klein gehalten (IDs, Zähler, Zeitraum) plus `links`; keine Dateiinhalte.
+          example:
+            billing_run_id: 0b6f4c5e-0000-4000-8000-000000000000
+            period_start: '2026-06-01'
+            period_end: '2026-06-30'
+            invoice_count: 12
+            links:
+              sepa_direct_debit: /eegs/…/billing-runs/…/sepa/direct-debit
+              invoices: /eegs/…/billing-runs/…/invoices
+    WebhookDelivery:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        event:
+          type: string
+        attempt:
+          type: integer
+        status:
+          type: string
+          enum:
+          - pending
+          - delivered
+          - failed
+        http_status:
+          type:
+          - integer
+          - 'null'
+        next_attempt_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_at:
+          type: string
+          format: date-time

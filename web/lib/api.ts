@@ -102,6 +102,7 @@ export interface EEG {
   invoice_show_monthly_breakdown?: boolean;
   invoice_logo_scale?: number; // scale factor, 0.5-1.5, default 1.0
   invoice_always_show_zaehlpunkt?: boolean;
+  invoice_compact_ku_amount?: boolean;
   invoice_chart_type?: string; // absolute | percentage, default absolute
   invoice_chart_title?: string; // custom chart title; empty = chart type's built-in default
   invoice_chart_color_community_bezug?: string; // hex; percentage chart only
@@ -287,6 +288,7 @@ export interface UpdateEEGRequest {
   invoice_show_monthly_breakdown?: boolean;
   invoice_logo_scale?: number;
   invoice_always_show_zaehlpunkt?: boolean;
+  invoice_compact_ku_amount?: boolean;
   invoice_chart_type?: string;
   invoice_chart_title?: string;
   invoice_chart_color_community_bezug?: string;
@@ -1743,4 +1745,39 @@ export async function updateLoadPeakSettings(token: string, eegId: string, enabl
     method: "PUT",
     body: JSON.stringify(infoUrl === undefined ? { enabled } : { enabled, info_url: infoUrl }),
   });
+}
+
+// Portal-Erweiterungen: zusätzliche Tabs im Mitgliederportal mit eingebetteter Seite.
+export interface PortalExtension {
+  id: string;
+  eeg_id: string;
+  title: string;
+  url: string;
+  // null = alle Mitglieder, sonst nur diese Mitgliedsnummern
+  member_numbers: string[] | null;
+  sort_order: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listPortalExtensions(token: string, eegId: string): Promise<PortalExtension[]> {
+  return apiFetch<PortalExtension[]>(`/eegs/${eegId}/portal-extensions`, token);
+}
+
+// App-Schnittstelle Stufe 1: angebundene App-Backends der Organisation (nur Admins;
+// 404, solange APP_INTERFACE_ENABLED an der API nicht gesetzt ist).
+export interface AppBackend {
+  id: string;
+  organization_id: string;
+  name: string;
+  callback_base_url: string;
+  has_callback_token: boolean;
+  created_at: string;
+  updated_at: string;
+  revoked_at: string | null;
+}
+
+export async function listAppBackends(token: string): Promise<AppBackend[]> {
+  return apiFetch<AppBackend[]>(`/app-backends`, token);
 }

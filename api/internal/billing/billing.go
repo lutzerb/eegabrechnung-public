@@ -622,7 +622,7 @@ type RunResult struct {
 // the invoice total_amount is the net saldo (Bezug minus Einspeisung credit).
 // When opts.Preview is true, all computation and PDF generation happens but
 // nothing is persisted — billing_run and invoices are returned in-memory only.
-func (s *Service) RunBilling(ctx context.Context, eegID uuid.UUID, opts RunOptions) (*RunResult, error) {
+func (s *Service) RunBilling(ctx context.Context, eegID uuid.UUID, opts RunOptions) (result *RunResult, err error) {
 	periodStart, periodEnd := opts.PeriodStart, opts.PeriodEnd
 	if periodEnd.Before(periodStart) {
 		return nil, fmt.Errorf("period_end must be after period_start")
@@ -783,6 +783,17 @@ func (s *Service) RunBilling(ctx context.Context, eegID uuid.UUID, opts RunOptio
 			return nil, fmt.Errorf("create billing run: %w", err)
 		}
 		slog.Info("billing run created", "billing_run_id", run.ID)
+		// A run that fails half-way (timeout, canceled request, PDF/DB error) must not stay behind as a
+		// partially filled draft: it would block the period as an overlap and bill only some members.
+		defer func() {
+			if err != nil {
+				if delErr := s.billingRunRepo.DeleteDraft(context.WithoutCancel(ctx), run.ID); delErr != nil {
+					slog.Error("failed to remove incomplete billing run", "billing_run_id", run.ID, "error", delErr)
+				} else {
+					slog.Warn("removed incomplete billing run after error", "billing_run_id", run.ID, "error", err)
+				}
+			}
+		}()
 	} else {
 		slog.Info("preview billing run (not persisted)", "eeg_id", eegID, "period_start", periodStart, "period_end", periodEnd)
 	}
@@ -1237,10 +1248,24 @@ func (s *Service) RunBilling(ctx context.Context, eegID uuid.UUID, opts RunOptio
 		if isCreditNote {
 			inv.DocumentType = "credit_note"
 		}
+		invLines := buildInvoiceLines(lineInput{
+			EffectiveConsumptionKwh: effectiveConsumption, GrossConsumptionKwh: consumptionKwh, FreeKwh: freeKwh, DiscountPct: discountPct,
+			EnergyOnlyNet: energyOnlyNet, EnergyPriceCt: energyPriceCt, Monthly: monthlyItems,
+			MeterFee: meterFee, MeterFeeTotal: meterFeeTotal, ParticipationFee: participationFee, ParticipationFeeTotal: participationFeeTotal,
+			FeeMonths: feeMonths, ZpFee: zpGebuehr, ZpCount: activeZPCount, ZpFeeTotal: zpGebuehrTotal, ExtraMeters: extraMeterLines,
+			ServiceBezugKwh: consumptionKwh, ServiceBezugCtKwh: serviceFeeBezugRate, ServiceBezugTotal: serviceFeeBezugTotal,
+			ServiceEinspKwh: generationKwh, ServiceEinspCtKwh: serviceFeeEinspeisungRate, ServiceEinspTotal: serviceFeeEinspeisungTotal,
+			GenerationKwh: generationKwh, GenerationCredit: generationCredit, ProducerPriceCt: producerPriceCt,
+			ConsumptionVatPct: consumptionVatPct, GenerationVatPct: generationVatPct, Werbebonus: werbebonusAmount,
+			PeriodStart: effectiveStart, PeriodEnd: effectiveEnd,
+		})
 		if !opts.Preview {
 			inv.BillingRunID = &run.ID
 			if err := s.invoiceRepo.Create(ctx, inv); err != nil {
 				return nil, fmt.Errorf("create invoice for member %s: %w", sum.MemberID, err)
+			}
+			if err := s.invoiceRepo.ReplaceLines(ctx, inv.ID, invLines); err != nil {
+				return nil, fmt.Errorf("invoice lines for member %s: %w", sum.MemberID, err)
 			}
 			// Reserve the Werbebonus rows this invoice reflects — removes them from
 			// SumPendingForMember's pool so a concurrent/later draft can't apply the
@@ -1603,7 +1628,6 @@ func (s *Service) RegeneratePDF(ctx context.Context, invoiceID uuid.UUID) ([]byt
 
 	return pdfData, nil
 }
-
 
 func regenFeeMonthsSpan(start, end time.Time) int { return calendarMonthsSpanned(start, end) }
 
