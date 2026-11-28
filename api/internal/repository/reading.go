@@ -27,34 +27,83 @@ func NewReadingRepository(db *pgxpool.Pool) *ReadingRepository {
 
 // BulkUpsert inserts energy readings, updating on conflict.
 func (r *ReadingRepository) BulkUpsert(ctx context.Context, readings []domain.EnergyReading) (int, error) {
-	if len(readings) == 0 {
-		return 0, nil
-	}
-
-	inserted := 0
-	for _, rd := range readings {
-		src := rd.Source
-		if src == "" {
-			src = "xlsx"
-		}
-		quality := rd.Quality
-		if quality == "" {
-			quality = "L0"
-		}
-		q := `INSERT INTO energy_readings (meter_point_id, ts, wh_total, wh_community, wh_self, source, quality)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7)
-		      ON CONFLICT (meter_point_id, ts) DO UPDATE
+	return r.bulkWrite(ctx, readings, `ON CONFLICT (meter_point_id, ts) DO UPDATE
 		        SET wh_total     = EXCLUDED.wh_total,
 		            wh_community = EXCLUDED.wh_community,
 		            wh_self      = EXCLUDED.wh_self,
 		            source       = EXCLUDED.source,
-		            quality      = EXCLUDED.quality`
-		if _, e := r.db.Exec(ctx, q, rd.MeterPointID, rd.Ts, rd.WhTotal, rd.WhCommunity, rd.WhSelf, src, quality); e != nil {
-			return inserted, fmt.Errorf("upsert: %w", e)
-		}
-		inserted++
+		            quality      = EXCLUDED.quality`, "upsert")
+}
+
+// readingBatchSize is how many readings go into one INSERT statement. Writing them
+// one statement per row took minutes for a few months of data (one network round trip
+// per 15-minute value) and ran into the API's 60 s write timeout.
+const readingBatchSize = 5000
+
+// dedupReadings keeps the LAST reading per (meter_point_id, ts) — the same result the
+// former row-by-row upsert produced — in first-occurrence order. A single
+// INSERT ... ON CONFLICT DO UPDATE may not touch the same row twice, so duplicates within
+// one batch must be resolved before sending it.
+func dedupReadings(readings []domain.EnergyReading) []domain.EnergyReading {
+	type key struct {
+		mp uuid.UUID
+		ts int64
 	}
-	return inserted, nil
+	idx := make(map[key]int, len(readings))
+	out := make([]domain.EnergyReading, 0, len(readings))
+	for _, rd := range readings {
+		k := key{rd.MeterPointID, rd.Ts.UnixNano()}
+		if i, ok := idx[k]; ok {
+			out[i] = rd
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, rd)
+	}
+	return out
+}
+
+// bulkWrite inserts readings in batches of readingBatchSize, one statement per batch
+// (unnest over parallel arrays). wh_* are sent as numeric[] so values are encoded exactly
+// as the former per-row numeric parameters. Source defaults to "xlsx", quality to "L0".
+// Returns the summed RowsAffected (upsert: rows written; skip: rows newly inserted).
+func (r *ReadingRepository) bulkWrite(ctx context.Context, readings []domain.EnergyReading, onConflict, op string) (int, error) {
+	readings = dedupReadings(readings)
+	written := 0
+	for start := 0; start < len(readings); start += readingBatchSize {
+		end := start + readingBatchSize
+		if end > len(readings) {
+			end = len(readings)
+		}
+		chunk := readings[start:end]
+		ids := make([]uuid.UUID, len(chunk))
+		tss := make([]time.Time, len(chunk))
+		tot := make([]float64, len(chunk))
+		comm := make([]float64, len(chunk))
+		self := make([]float64, len(chunk))
+		srcs := make([]string, len(chunk))
+		quals := make([]string, len(chunk))
+		for i, rd := range chunk {
+			ids[i], tss[i] = rd.MeterPointID, rd.Ts
+			tot[i], comm[i], self[i] = rd.WhTotal, rd.WhCommunity, rd.WhSelf
+			srcs[i], quals[i] = rd.Source, rd.Quality
+			if srcs[i] == "" {
+				srcs[i] = "xlsx"
+			}
+			if quals[i] == "" {
+				quals[i] = "L0"
+			}
+		}
+		q := `INSERT INTO energy_readings (meter_point_id, ts, wh_total, wh_community, wh_self, source, quality)
+		      SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $3::numeric[], $4::numeric[], $5::numeric[], $6::text[], $7::text[])
+		      ` + onConflict
+		tag, err := r.db.Exec(ctx, q, ids, tss, tot, comm, self, srcs, quals)
+		if err != nil {
+			return written, fmt.Errorf("%s: %w", op, err)
+		}
+		written += int(tag.RowsAffected())
+	}
+	return written, nil
 }
 
 // GetInPeriod returns existing readings for the given meter points in the given time range,
@@ -85,26 +134,7 @@ func (r *ReadingRepository) GetInPeriod(ctx context.Context, meterPointIDs []uui
 
 // BulkInsertSkipExisting inserts readings, skipping rows that already exist (DO NOTHING on conflict).
 func (r *ReadingRepository) BulkInsertSkipExisting(ctx context.Context, readings []domain.EnergyReading) (int, error) {
-	inserted := 0
-	for _, rd := range readings {
-		src := rd.Source
-		if src == "" {
-			src = "xlsx"
-		}
-		quality := rd.Quality
-		if quality == "" {
-			quality = "L0"
-		}
-		q := `INSERT INTO energy_readings (meter_point_id, ts, wh_total, wh_community, wh_self, source, quality)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7)
-		      ON CONFLICT (meter_point_id, ts) DO NOTHING`
-		tag, err := r.db.Exec(ctx, q, rd.MeterPointID, rd.Ts, rd.WhTotal, rd.WhCommunity, rd.WhSelf, src, quality)
-		if err != nil {
-			return inserted, fmt.Errorf("insert: %w", err)
-		}
-		inserted += int(tag.RowsAffected())
-	}
-	return inserted, nil
+	return r.bulkWrite(ctx, readings, `ON CONFLICT (meter_point_id, ts) DO NOTHING`, "insert")
 }
 
 // CountByMeterPoint returns the number of energy_readings rows for one meter point,

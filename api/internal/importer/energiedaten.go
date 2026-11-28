@@ -20,6 +20,12 @@ const (
 	colTypeCommunity         // "Anteil gemeinschaftliche" (consumption only)
 	colTypeSelf              // "Eigendeckung gemeinschaftliche" but NOT "aus erneuerbarer"
 	colTypeResidual          // "Restüberschuss bei EG und je ZP" = grid export for generation meters
+	// colTypeSurplusFallback: "Gesamt/Überschusserzeugung, Gemeinschaftsüberschuss". Older
+	// EDA exports (and e.g. the TEST_EEG fixture) carry the grid export of a generation meter
+	// only in this column; their own summary balances as Erzeugung = Gemeinschaftsüberschuss +
+	// Eigendeckung. Newer exports have BOTH columns, and there this one is empty — so it is
+	// used only for meters that have no "Restüberschuss" column at all.
+	colTypeSurplusFallback
 )
 
 func classifyColumn(header string) colType {
@@ -39,6 +45,8 @@ func classifyColumn(header string) colType {
 	// "Restüberschuss bei EG und je ZP" = grid export (Netzanteil); community = total - residual
 	case strings.Contains(h, "restüberschuss bei eg"):
 		return colTypeResidual
+	case strings.Contains(h, "gemeinschaftsüberschuss"):
+		return colTypeSurplusFallback
 	// "Erzeugung lt. Messung entsprechend dem Teilnahmefaktor" = total × factor, NOT community share
 	// → ignored: community is derived from total - residual instead
 	case strings.Contains(h, "erzeugung lt. messung"):
@@ -234,6 +242,9 @@ func parseEnergieDatenSheet(rows [][]string) ([]domain.EnergyRow, error) {
 		communityQual int
 		selfQual      int
 		residualQual  int
+		// "Gemeinschaftsüberschuss" column, used as residual only when residual is absent.
+		surplusFallback     int
+		surplusFallbackQual int
 	}
 	isQualityCol := func(col int) bool {
 		if col < 0 || col >= len(meterRow) {
@@ -249,7 +260,8 @@ func parseEnergieDatenSheet(rows [][]string) ([]domain.EnergyRow, error) {
 		}
 		mc := meterColMap[meter]
 		if mc == nil {
-			mc = &meterCols{total: -1, community: -1, self: -1, residual: -1, totalQual: -1, communityQual: -1, selfQual: -1, residualQual: -1}
+			mc = &meterCols{total: -1, community: -1, self: -1, residual: -1, totalQual: -1, communityQual: -1, selfQual: -1, residualQual: -1,
+				surplusFallback: -1, surplusFallbackQual: -1}
 			meterColMap[meter] = mc
 		}
 		qualCol := -1
@@ -277,6 +289,20 @@ func parseEnergieDatenSheet(rows [][]string) ([]domain.EnergyRow, error) {
 				mc.residual = col
 				mc.residualQual = qualCol
 			}
+		case colTypeSurplusFallback:
+			if mc.surplusFallback < 0 {
+				mc.surplusFallback = col
+				mc.surplusFallbackQual = qualCol
+			}
+		}
+	}
+	// Older export format: no "Restüberschuss" column → the grid export of a generation
+	// meter is in "Gemeinschaftsüberschuss". Only for meters that also have a total column
+	// (generation), never in addition to a real "Restüberschuss" column.
+	for _, mc := range meterColMap {
+		if mc.residual < 0 && mc.surplusFallback >= 0 && mc.total >= 0 {
+			mc.residual = mc.surplusFallback
+			mc.residualQual = mc.surplusFallbackQual
 		}
 	}
 

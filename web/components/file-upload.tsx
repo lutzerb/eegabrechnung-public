@@ -50,6 +50,8 @@ export default function FileUploadSection({
   const [isDragging, setIsDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
+  // Which Energiedaten import button was clicked — only that one shows the spinner.
+  const [importMode, setImportMode] = useState<"overwrite" | "skip" | null>(null);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -152,6 +154,7 @@ export default function FileUploadSection({
   const handleImportEnergie = async (mode: "overwrite" | "skip") => {
     if (!file || !session?.accessToken) return;
     setLoading(true);
+    setImportMode(mode);
     setError(null);
     try {
       const formData = new FormData();
@@ -178,6 +181,7 @@ export default function FileUploadSection({
       setError((err as Error).message || "Fehler beim Importieren.");
     } finally {
       setLoading(false);
+      setImportMode(null);
     }
   };
 
@@ -382,14 +386,14 @@ export default function FileUploadSection({
                       disabled={loading}
                       className="px-3 py-1.5 text-sm font-medium text-white bg-amber-600 rounded hover:bg-amber-700 disabled:opacity-50 transition-colors"
                     >
-                      {loading ? <Spinner /> : "Überschreiben"}
+                      {loading && importMode === "overwrite" ? <Spinner /> : "Überschreiben"}
                     </button>
                     <button
                       onClick={() => handleImportEnergie("skip")}
                       disabled={loading}
                       className="px-3 py-1.5 text-sm font-medium text-amber-800 bg-white border border-amber-300 rounded hover:bg-amber-50 disabled:opacity-50 transition-colors"
                     >
-                      {loading ? <Spinner /> : "Nur neue importieren"}
+                      {loading && importMode === "skip" ? <Spinner /> : "Nur neue importieren"}
                     </button>
                     <button
                       onClick={clearFile}
