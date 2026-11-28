@@ -246,7 +246,7 @@ func (r *ReportRepository) AnnualReport(ctx context.Context, eegID uuid.UUID, da
 
 	// 2. Meter points for those members.
 	mpRows, err := r.db.Query(ctx, `
-		SELECT member_id, zaehlpunkt, energierichtung, generation_type, registriert_seit, abgemeldet_am
+		SELECT member_id, zaehlpunkt, anlagenname, energierichtung, generation_type, registriert_seit, abgemeldet_am
 		FROM meter_points
 		WHERE member_id = ANY($1)
 		ORDER BY member_id, zaehlpunkt`,
@@ -258,7 +258,7 @@ func (r *ReportRepository) AnnualReport(ctx context.Context, eegID uuid.UUID, da
 	for mpRows.Next() {
 		var memberID uuid.UUID
 		var mp domain.AnnualReportMeterPoint
-		if err := mpRows.Scan(&memberID, &mp.Zaehlpunkt, &mp.Energierichtung, &mp.GenerationType, &mp.RegistriertSeit, &mp.AbgemeldetAm); err != nil {
+		if err := mpRows.Scan(&memberID, &mp.Zaehlpunkt, &mp.Anlagenname, &mp.Energierichtung, &mp.GenerationType, &mp.RegistriertSeit, &mp.AbgemeldetAm); err != nil {
 			return nil, fmt.Errorf("scan mp: %w", err)
 		}
 		if idx, ok := memberIdx[memberID]; ok {

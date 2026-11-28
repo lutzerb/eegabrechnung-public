@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 	_ "time/tzdata"
 
 	"github.com/go-chi/chi/v5"
@@ -801,6 +802,7 @@ func (h *MemberPortalHandler) GetInvoicePDF(w http.ResponseWriter, r *http.Reque
 type portalMeterPoint struct {
 	ID                  uuid.UUID `json:"id"`
 	Zaehlpunkt          string    `json:"zaehlpunkt"`
+	Anlagenname         string    `json:"anlagenname,omitempty"`
 	Direction           string    `json:"direction"`
 	Status              string    `json:"status"`
 	ParticipationFactor float64   `json:"participation_factor"`
@@ -876,12 +878,61 @@ func (h *MemberPortalHandler) memberMeterPoints(ctx context.Context, memberID, e
 		result = append(result, portalMeterPoint{
 			ID:                  mp.ID,
 			Zaehlpunkt:          mp.Zaehlpunkt,
+			Anlagenname:         mp.Anlagenname,
 			Direction:           mp.Energierichtung,
 			Status:              mp.Status,
 			ParticipationFactor: factor,
 		})
 	}
 	return result, nil
+}
+
+// ChangeMeterPointName handles POST /api/v1/public/portal/meter-point-name
+// Body: {"meter_point_id": "<uuid>", "anlagenname": "PV Dach Süd"}
+// Lets a member name (or rename) one of their own Zählpunkte; "" removes the name.
+// The name is printed next to the Zählpunkt on invoices and in reports.
+func (h *MemberPortalHandler) ChangeMeterPointName(w http.ResponseWriter, r *http.Request) {
+	memberID, _, ok := h.portalAuth(r)
+	if !ok {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		MeterPointID uuid.UUID `json:"meter_point_id"`
+		Anlagenname  string    `json:"anlagenname"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	name := cleanText(req.Anlagenname)
+	if utf8.RuneCountInString(name) > maxAnlagennameLen {
+		jsonError(w, fmt.Sprintf("Der Name darf höchstens %d Zeichen lang sein", maxAnlagennameLen), http.StatusBadRequest)
+		return
+	}
+
+	// Only the member's own meter points (same check as ChangeParticipationFactor).
+	mps, err := h.meterPointRepo.ListByMember(r.Context(), memberID)
+	if err != nil {
+		jsonError(w, "query error", http.StatusInternalServerError)
+		return
+	}
+	found := false
+	for _, mp := range mps {
+		if mp.ID == req.MeterPointID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		jsonError(w, "Zählpunkt nicht gefunden", http.StatusNotFound)
+		return
+	}
+	if err := h.meterPointRepo.UpdateAnlagenname(r.Context(), req.MeterPointID, name); err != nil {
+		jsonError(w, "Speichern fehlgeschlagen", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]string{"anlagenname": name})
 }
 
 // ChangeParticipationFactor handles POST /api/v1/public/portal/change-factor

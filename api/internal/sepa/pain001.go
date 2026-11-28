@@ -134,7 +134,7 @@ func GeneratePain001(eeg *domain.EEG, entries []Pain001Entry, execDate time.Time
 	var txElems []cdtTrfTxInf
 	for _, tx := range txs {
 		amount := roundCents(-sepaPayAmount(tx.Invoice, tx.Member))
-		memberName := memberFullName(tx.Member)
+		memberName := accountHolderName(tx.Member)
 		ref := invoiceRef(tx.Invoice)
 		var ca cdtrAcct
 		ca.Id.IBAN = tx.Member.IBAN
@@ -191,11 +191,10 @@ func GeneratePain001(eeg *domain.EEG, entries []Pain001Entry, execDate time.Time
 	return append([]byte(xml.Header), out...), nil
 }
 
-func memberFullName(m *domain.Member) string {
-	if m.Name2 != "" {
-		return m.Name1 + " " + m.Name2
-	}
-	return m.Name1
+// accountHolderName is the name sent with the member's IBAN (Cdtr in pain.001,
+// Dbtr in pain.008): the member's Kontoinhaber when set, otherwise the member's name.
+func accountHolderName(m *domain.Member) string {
+	return m.AccountHolderName()
 }
 
 func invoiceRef(inv *domain.Invoice) string {

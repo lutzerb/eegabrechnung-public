@@ -91,6 +91,12 @@ export default async function EditMemberPage({ params, searchParams }: Props) {
         beitritts_datum: (formData.get("beitritts_datum") as string) || undefined,
         austritts_datum: (formData.get("austritts_datum") as string) || undefined,
         tariff_schedule_id: (formData.get("tariff_schedule_id") as string) || null,
+        // Always sent: "" clears the field
+        titel: (formData.get("titel") as string) ?? "",
+        telefon: (formData.get("telefon") as string) ?? "",
+        kontoinhaber: (formData.get("kontoinhaber") as string) ?? "",
+        bankname: (formData.get("bankname") as string) ?? "",
+        sepa_mandat_datum: (formData.get("sepa_mandat_datum") as string) ?? "",
       });
     } catch (err: unknown) {
       saveError = (err as { message?: string }).message || "Speichern fehlgeschlagen.";
@@ -181,6 +187,17 @@ export default async function EditMemberPage({ params, searchParams }: Props) {
           </div>
 
           <div>
+            <label className={labelClass}>Titel</label>
+            <input
+              type="text"
+              name="titel"
+              defaultValue={member.titel || ""}
+              placeholder="z. B. DI (FH), Mag."
+              className={inputClass}
+            />
+          </div>
+
+          <div>
             <label className={labelClass}>
               Mitgliedsnummer <span className="text-red-500">*</span>
             </label>
@@ -206,14 +223,25 @@ export default async function EditMemberPage({ params, searchParams }: Props) {
             </p>
           </div>
 
-          <div>
-            <label className={labelClass}>E-Mail</label>
-            <input
-              type="email"
-              name="email"
-              defaultValue={member.email || ""}
-              className={inputClass}
-            />
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>E-Mail</label>
+              <input
+                type="email"
+                name="email"
+                defaultValue={member.email || ""}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Telefon</label>
+              <input
+                type="tel"
+                name="telefon"
+                defaultValue={member.telefon || ""}
+                className={inputClass}
+              />
+            </div>
           </div>
 
           <div>
@@ -224,6 +252,47 @@ export default async function EditMemberPage({ params, searchParams }: Props) {
               validatorName="iban"
               inputClassName={inputClass}
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>Kontoinhaber</label>
+              <input
+                type="text"
+                name="kontoinhaber"
+                defaultValue={member.kontoinhaber || ""}
+                placeholder="leer = Mitglied selbst"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Bank</label>
+              <input
+                type="text"
+                name="bankname"
+                defaultValue={member.bankname || ""}
+                className={inputClass}
+              />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 -mt-2">
+            Ein abweichender Kontoinhaber wird in SEPA-Dateien und im SEPA-Mandat als Zahlungspflichtiger verwendet.
+          </p>
+
+          <div>
+            <label className={labelClass}>SEPA-Mandat unterschrieben am</label>
+            <input
+              type="date"
+              name="sepa_mandat_datum"
+              defaultValue={member.sepa_mandate_signed_at ? member.sepa_mandate_signed_at.slice(0, 10) : ""}
+              className={inputClass}
+            />
+            <p className="text-xs text-slate-500 mt-1">
+              {member.sepa_mandate_signed_at && member.sepa_mandate_quelle !== "manuell"
+                ? "Online bestätigt. Nur ändern, wenn ein anderes (z. B. Papier-)Mandat gilt — dann wird es als manuell erfasst gespeichert."
+                : "Für Papiermandate oder aus einem Altsystem übernommene Mandate. Leer = Anlagedatum des Mitglieds wird verwendet."}
+              {" "}Bei einer IBAN-Änderung ohne neues Datum wird das Mandatsdatum entfernt.
+            </p>
           </div>
 
           <div>

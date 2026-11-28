@@ -217,13 +217,46 @@ export default async function MemberDetailPage({ params }: Props) {
               </p>
             </div>
           )}
+          {member.titel && (
+            <div>
+              <p className="text-xs font-medium text-slate-500 mb-0.5">Titel</p>
+              <p className="text-sm text-slate-900">{member.titel}</p>
+            </div>
+          )}
           <div>
             <p className="text-xs font-medium text-slate-500 mb-0.5">E-Mail</p>
             <p className="text-sm text-slate-900">{member.email || "—"}</p>
           </div>
           <div>
+            <p className="text-xs font-medium text-slate-500 mb-0.5">Telefon</p>
+            <p className="text-sm text-slate-900">{member.telefon || "—"}</p>
+          </div>
+          <div>
             <p className="text-xs font-medium text-slate-500 mb-0.5">IBAN</p>
             <p className="text-sm font-mono text-slate-900">{member.iban ? formatIBAN(member.iban) : "—"}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500 mb-0.5">Kontoinhaber</p>
+            <p className="text-sm text-slate-900">{member.kontoinhaber || <span className="text-slate-500">Mitglied selbst</span>}</p>
+          </div>
+          {member.bankname && (
+            <div>
+              <p className="text-xs font-medium text-slate-500 mb-0.5">Bank</p>
+              <p className="text-sm text-slate-900">{member.bankname}</p>
+            </div>
+          )}
+          <div>
+            <p className="text-xs font-medium text-slate-500 mb-0.5">SEPA-Mandat vom</p>
+            <p className="text-sm text-slate-900">
+              {member.sepa_mandate_signed_at ? (
+                <>
+                  {new Date(member.sepa_mandate_signed_at).toLocaleDateString("de-AT", { timeZone: "UTC" })}
+                  <span className="text-slate-500"> ({member.sepa_mandate_quelle === "manuell" ? "manuell erfasst" : "online bestätigt"})</span>
+                </>
+              ) : (
+                <span className="text-slate-500">nicht erfasst (Anlagedatum gilt)</span>
+              )}
+            </p>
           </div>
           <div>
             <p className="text-xs font-medium text-slate-500 mb-0.5">Unternehmensrolle</p>
@@ -407,6 +440,9 @@ export default async function MemberDetailPage({ params }: Props) {
                     <td className="px-6 py-3 font-mono text-xs text-slate-700">
                       <span className="flex items-center gap-1.5">
                         {mp.meter_id}
+                        {mp.anlagenname && (
+                          <span className="font-sans text-slate-900 font-medium">– {mp.anlagenname}</span>
+                        )}
                         {mp.gap_alert_sent_at && (
                           <span
                             title={`Datenlücke: kein Reading seit ${new Date(mp.gap_alert_sent_at).toLocaleDateString("de-AT")}`}
@@ -421,6 +457,9 @@ export default async function MemberDetailPage({ params }: Props) {
                       </span>
                       {formatAddress(mp) && (
                         <span className="block mt-0.5 font-sans text-xs text-slate-500">{formatAddress(mp)}</span>
+                      )}
+                      {mp.umspannwerk && (
+                        <span className="block mt-0.5 font-sans text-xs text-slate-500">Umspannwerk: {mp.umspannwerk}</span>
                       )}
                     </td>
                     <td className="px-6 py-3">

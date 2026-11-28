@@ -331,6 +331,8 @@ export interface MeterPoint {
   strasse?: string; // optional Standort-Adresse
   plz?: string;
   ort?: string;
+  umspannwerk?: string; // optional, informational
+  anlagenname?: string; // vom Mitglied vergebener Name des Zählpunkts
 }
 
 export interface MeterPointGap {
@@ -354,7 +356,14 @@ export interface Member {
   kundenkonto?: string;
   // "Mitglieder werben Mitglieder" code (only present when the feature is enabled for the EEG)
   referral_code?: string;
+  titel?: string;   // akademischer Titel, informativ
+  telefon?: string;
   iban?: string;
+  kontoinhaber?: string; // "" = Mitglied selbst ist Kontoinhaber
+  bankname?: string;
+  // SEPA-Mandat: Unterschriftsdatum (ISO) und Herkunft ("" = online, "manuell" = von der Verwaltung erfasst)
+  sepa_mandate_signed_at?: string | null;
+  sepa_mandate_quelle?: string;
   strasse?: string;
   plz?: string;
   ort?: string;
@@ -892,6 +901,13 @@ export interface CreateMemberRequest {
   strasse?: string;
   plz?: string;
   ort?: string;
+  // optional, informational; on update undefined = unchanged, "" = clear
+  titel?: string;
+  telefon?: string;
+  kontoinhaber?: string; // "" = Mitglied selbst ist Kontoinhaber
+  bankname?: string;
+  // YYYY-MM-DD; nur übernommen, wenn abweichend vom gespeicherten Datum; "" = Datum entfernen
+  sepa_mandat_datum?: string;
   // "privat" | "kleinunternehmer" | "landwirt_pauschaliert" | "landwirt" |
   // "unternehmen" | "gemeinde_bga" | "gemeinde_hoheitlich"
   business_role?: string;
@@ -989,6 +1005,8 @@ export interface MeterPointFull {
   strasse?: string;
   plz?: string;
   ort?: string;
+  umspannwerk?: string;
+  anlagenname?: string;
 }
 
 export interface MeterPointRegistrationPeriod {
@@ -1114,6 +1132,8 @@ export interface CreateMeterPointRequest {
   strasse?: string; // optional Standort-Adresse; on update undefined = unchanged, "" = clear
   plz?: string;
   ort?: string;
+  umspannwerk?: string; // optional; on update undefined = unchanged, "" = clear
+  anlagenname?: string; // optional; on update undefined = unchanged, "" = clear
 }
 
 export async function createMeterPoint(

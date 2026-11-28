@@ -47,7 +47,8 @@ func (r *MemberRepository) Upsert(ctx context.Context, m *domain.Member) error {
 const memberCols = `id, eeg_id, mitglieds_nr, kundenkonto, name1, name2, email, iban, strasse, plz, ort,
 	business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum,
 	sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text, created_at,
-	referral_code, referred_by_member_id, tariff_schedule_id`
+	referral_code, referred_by_member_id, tariff_schedule_id,
+	titel, telefon, kontoinhaber, bankname, sepa_mandate_quelle`
 
 func scanMember(row interface{ Scan(...any) error }, m *domain.Member) error {
 	var mandateIP *string
@@ -58,6 +59,7 @@ func scanMember(row interface{ Scan(...any) error }, m *domain.Member) error {
 		&m.BusinessRole, &m.UidNummer, &m.UseVat, &m.VatPct, &m.Status, &m.BeitrittsDatum, &m.AustrittsDatum,
 		&m.SepaMandateSignedAt, &mandateIP, &mandateText, &m.CreatedAt,
 		&referralCode, &m.ReferredByMemberID, &m.TariffScheduleID,
+		&m.Titel, &m.Telefon, &m.Kontoinhaber, &m.Bankname, &m.SepaMandateQuelle,
 	)
 	if mandateIP != nil {
 		m.SepaMandateSignedIP = *mandateIP
@@ -199,13 +201,15 @@ func (r *MemberRepository) Create(ctx context.Context, m *domain.Member) error {
 	if m.Status == "" {
 		m.Status = "ACTIVE"
 	}
-	q := `INSERT INTO members (eeg_id, mitglieds_nr, kundenkonto, name1, name2, email, iban, strasse, plz, ort, business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, tariff_schedule_id)
-	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+	q := `INSERT INTO members (eeg_id, mitglieds_nr, kundenkonto, name1, name2, email, iban, strasse, plz, ort, business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, tariff_schedule_id,
+	                           titel, telefon, kontoinhaber, bankname)
+	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 	      RETURNING id, created_at`
 	return r.db.QueryRow(ctx, q,
 		m.EegID, m.MitgliedsNr, m.Kundenkonto, m.Name1, m.Name2, m.Email, m.IBAN, m.Strasse, m.Plz, m.Ort,
 		m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct, m.Status,
 		m.BeitrittsDatum, m.AustrittsDatum, m.TariffScheduleID,
+		m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname,
 	).Scan(&m.ID, &m.CreatedAt)
 }
 
@@ -216,12 +220,14 @@ func (r *MemberRepository) Update(ctx context.Context, m *domain.Member) error {
 	q := `UPDATE members SET
 	        name1=$1, name2=$2, email=$3, iban=$4, strasse=$5, plz=$6, ort=$7,
 	        business_role=$8, mitglieds_nr=$9, uid_nummer=$10, use_vat=$11, vat_pct=$12, status=$13,
-	        beitritt_datum=$14, austritt_datum=$15, tariff_schedule_id=$16, kundenkonto=$17
-	      WHERE id=$18`
+	        beitritt_datum=$14, austritt_datum=$15, tariff_schedule_id=$16, kundenkonto=$17,
+	        titel=$18, telefon=$19, kontoinhaber=$20, bankname=$21
+	      WHERE id=$22`
 	_, err := r.db.Exec(ctx, q,
 		m.Name1, m.Name2, m.Email, m.IBAN, m.Strasse, m.Plz, m.Ort,
 		m.BusinessRole, m.MitgliedsNr, m.UidNummer, m.UseVat, m.VatPct, m.Status,
-		m.BeitrittsDatum, m.AustrittsDatum, m.TariffScheduleID, m.Kundenkonto, m.ID,
+		m.BeitrittsDatum, m.AustrittsDatum, m.TariffScheduleID, m.Kundenkonto,
+		m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname, m.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
@@ -497,11 +503,30 @@ func (r *MemberRepository) ListMandateHistory(ctx context.Context, memberID uuid
 // via the self-service portal.
 func (r *MemberRepository) ClearMandateSignature(ctx context.Context, memberID uuid.UUID) error {
 	_, err := r.db.Exec(ctx,
-		`UPDATE members SET sepa_mandate_signed_at = NULL, sepa_mandate_signed_ip = '', sepa_mandate_text = '' WHERE id = $1`,
+		`UPDATE members SET sepa_mandate_signed_at = NULL, sepa_mandate_signed_ip = '', sepa_mandate_text = '', sepa_mandate_quelle = '' WHERE id = $1`,
 		memberID,
 	)
 	if err != nil {
 		return fmt.Errorf("clear mandate signature: %w", err)
+	}
+	return nil
+}
+
+// SetManualMandateDate stores a mandate signature date entered by an admin (e.g. paper
+// mandate or one taken over from a previous system). IP and mandate text are cleared,
+// because they belong to an online confirmation; sepa_mandate_quelle marks the origin.
+// signedAt == nil removes the mandate date (PDF/pain.008 fall back to created_at again).
+func (r *MemberRepository) SetManualMandateDate(ctx context.Context, memberID uuid.UUID, signedAt *time.Time) error {
+	quelle := domain.SepaMandateQuelleManuell
+	if signedAt == nil {
+		quelle = ""
+	}
+	_, err := r.db.Exec(ctx,
+		`UPDATE members SET sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = '', sepa_mandate_text = '', sepa_mandate_quelle = $3 WHERE id = $1`,
+		memberID, signedAt, quelle,
+	)
+	if err != nil {
+		return fmt.Errorf("set manual mandate date: %w", err)
 	}
 	return nil
 }
@@ -525,7 +550,7 @@ func (r *MemberRepository) SetMandate(ctx context.Context, m *domain.Member, new
 	}
 
 	if _, err := tx.Exec(ctx,
-		`UPDATE members SET iban = $1, sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4 WHERE id = $5`,
+		`UPDATE members SET iban = $1, sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4, sepa_mandate_quelle = '' WHERE id = $5`,
 		newIBAN, signedAt, signedIP, signedText, m.ID,
 	); err != nil {
 		return fmt.Errorf("update mandate: %w", err)

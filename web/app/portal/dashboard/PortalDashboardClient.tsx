@@ -115,6 +115,7 @@ interface MeterPoint {
   direction: string;
   status: string;
   participation_factor: number;
+  anlagenname?: string;
 }
 
 interface ReferralInfo {
@@ -186,6 +187,12 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
   const [changingFactor, setChangingFactor] = useState<string | null>(null);
+  // Zählpunkt-Namen (Selbstbedienung): lokal gespeicherte Änderungen überschreiben die Props
+  const [mpNames, setMpNames] = useState<Record<string, string>>({});
+  const [editingNameId, setEditingNameId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [nameSaving, setNameSaving] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [newFactor, setNewFactor] = useState<string>("");
   const [factorError, setFactorError] = useState<string | null>(null);
   const [factorSuccess, setFactorSuccess] = useState<string | null>(null);
@@ -309,6 +316,29 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
   async function handleLogout() {
     await fetch("/api/portal/logout", { method: "POST" });
     window.location.href = "/portal";
+  }
+
+  async function handleSaveMeterPointName(meterPointId: string) {
+    setNameSaving(true);
+    setNameError(null);
+    try {
+      const res = await fetch("/api/portal/meter-point-name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meter_point_id: meterPointId, anlagenname: nameDraft.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNameError((data as { error?: string }).error || "Speichern fehlgeschlagen.");
+      } else {
+        setMpNames((prev) => ({ ...prev, [meterPointId]: (data as { anlagenname?: string }).anlagenname ?? nameDraft.trim() }));
+        setEditingNameId(null);
+      }
+    } catch {
+      setNameError("Netzwerkfehler. Bitte versuchen Sie es erneut.");
+    } finally {
+      setNameSaving(false);
+    }
   }
 
   async function handleChangeFactor(zaehlpunkt: string) {
@@ -847,6 +877,45 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <p className="font-mono text-sm font-medium text-slate-900">{mp.zaehlpunkt}</p>
+                      {editingNameId === mp.id ? (
+                        <div className="mt-1">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={nameDraft}
+                              onChange={(e) => setNameDraft(e.target.value)}
+                              placeholder={mp.direction === "GENERATION" ? "z. B. PV Dach Süd" : "z. B. Haushalt, Wärmepumpe"}
+                              className="w-56 px-2 py-1 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                            <button
+                              onClick={() => handleSaveMeterPointName(mp.id)}
+                              disabled={nameSaving}
+                              className="px-3 py-1 bg-blue-600 text-white text-xs font-medium rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                            >
+                              {nameSaving ? "Speichert…" : "Speichern"}
+                            </button>
+                            <button
+                              onClick={() => { setEditingNameId(null); setNameError(null); }}
+                              className="px-2 py-1 text-xs text-slate-500 hover:text-slate-700"
+                            >
+                              Abbrechen
+                            </button>
+                          </div>
+                          {nameError && <p className="mt-1 text-xs text-red-600">{nameError}</p>}
+                          <p className="mt-1 text-xs text-slate-400">Erscheint auf Ihren Rechnungen neben der Zählpunktnummer.</p>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-slate-700">
+                          {(mpNames[mp.id] ?? mp.anlagenname) || <span className="text-slate-400">Kein Name vergeben</span>}
+                          <button
+                            onClick={() => { setEditingNameId(mp.id); setNameDraft(mpNames[mp.id] ?? mp.anlagenname ?? ""); setNameError(null); }}
+                            className="ml-2 text-xs text-blue-600 hover:text-blue-800"
+                          >
+                            {(mpNames[mp.id] ?? mp.anlagenname) ? "Name ändern" : "Name vergeben"}
+                          </button>
+                        </p>
+                      )}
                       <p className="text-xs text-slate-500 mt-0.5">
                         {mp.direction === "GENERATION" ? "Einspeisung" : "Verbrauch"} &middot; Status: {mp.status}
                       </p>

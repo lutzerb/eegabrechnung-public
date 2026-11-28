@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { zaehlpunktLabel } from "@/lib/zaehlpunkt-label";
 import { useSession } from "next-auth/react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -638,7 +639,7 @@ export default function ReportsPage() {
                 <option value="">Alle ZP</option>
                 {mp.map((p) => (
                   <option key={p.id} value={p.meter_id}>
-                    {p.meter_id} ({p.direction === "CONSUMPTION" ? "Bezug" : "Einspeisung"})
+                    {zaehlpunktLabel(p.meter_id, p.anlagenname)} ({p.direction === "CONSUMPTION" ? "Bezug" : "Einspeisung"})
                   </option>
                 ))}
               </select>

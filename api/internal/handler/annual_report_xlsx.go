@@ -65,7 +65,7 @@ func generateAnnualReportXLSX(eegName string, date, from, to time.Time, members 
 			} else if dir == "GENERATION" {
 				dir = "Einspeisung"
 			}
-			zps = append(zps, fmt.Sprintf("%s (%s)", zp.Zaehlpunkt, dir))
+			zps = append(zps, fmt.Sprintf("%s (%s)", domain.ZaehlpunktLabel(zp.Zaehlpunkt, zp.Anlagenname), dir))
 		}
 
 		setCell := func(col int, v interface{}) {

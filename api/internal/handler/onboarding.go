@@ -778,15 +778,15 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 		memberQ := `INSERT INTO members (eeg_id, mitglieds_nr, name1, name2, email, iban, strasse, plz, ort,
 		                                business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum,
 		                                sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text,
-		                                referred_by_member_id)
-		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		                                referred_by_member_id, telefon)
+		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		            RETURNING id, created_at`
 		err = tx.QueryRow(ctx, memberQ,
 			eegID, mitgliedsNr, req.Name1, req.Name2, req.Email, req.IBAN,
 			req.Strasse, req.PLZ, req.Ort, businessRole,
 			req.UidNummer, useVatPtr, nil, "REGISTERED", beitrittsDatum,
 			req.ContractAcceptedAt, req.ContractIP, mandateText,
-			req.ReferredByMemberID,
+			req.ReferredByMemberID, req.Phone,
 		).Scan(&memberID, &memberCreatedAt)
 		if err != nil {
 			slog.Error("failed to insert member", "error", err)
@@ -832,12 +832,12 @@ func (h *OnboardingHandler) UpdateOnboardingStatus(w http.ResponseWriter, r *htt
 			}
 			mpQ := `INSERT INTO meter_points (member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell,
 			                                  zugeteilte_menge_pct, status, registriert_seit, generation_type,
-			                                  strasse, plz, ort)
-			        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			                                  strasse, plz, ort, anlagenname)
+			        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			        RETURNING id`
 			err := tx.QueryRow(ctx, mpQ,
 				memberID, eegID, mp.Zaehlpunkt, direction, "DYNAMIC", float64(100), "ACTIVE", beitrittsDatum, genType,
-				cleanText(mp.Strasse), cleanText(mp.Plz), cleanText(mp.Ort),
+				cleanText(mp.Strasse), cleanText(mp.Plz), cleanText(mp.Ort), limitRunes(cleanText(mp.Anlagenname), maxAnlagennameLen),
 			).Scan(&mpID)
 			if err != nil {
 				slog.Error("failed to insert meter point", "error", err, "zaehlpunkt", mp.Zaehlpunkt)

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -357,14 +358,22 @@ type Member struct {
 	// EEG operator's own external bookkeeping/CRM), independent of MitgliedsNr.
 	// Empty = not yet assigned. Unique per EEG (members_eeg_kundenkonto_uidx),
 	// never org-wide.
-	Kundenkonto string    `json:"kundenkonto"`
-	Name1       string    `json:"name1"`
-	Name2       string    `json:"name2"`
-	Email       string    `json:"email"`
-	IBAN        string    `json:"iban"`
-	Strasse     string    `json:"strasse"`
-	Plz         string    `json:"plz"`
-	Ort         string    `json:"ort"`
+	Kundenkonto string `json:"kundenkonto"`
+	Name1       string `json:"name1"`
+	Name2       string `json:"name2"`
+	// Titel is an optional academic title / salutation suffix (e.g. "DI (FH)", "Mag."). Informational.
+	Titel   string `json:"titel"`
+	Email   string `json:"email"`
+	Telefon string `json:"telefon"`
+	IBAN    string `json:"iban"`
+	// Kontoinhaber is the account holder of IBAN when it differs from the member
+	// (e.g. partner, company). Empty = the member's own name (see AccountHolderName).
+	Kontoinhaber string `json:"kontoinhaber"`
+	// Bankname is the bank's name. Informational only.
+	Bankname string `json:"bankname"`
+	Strasse  string `json:"strasse"`
+	Plz      string `json:"plz"`
+	Ort      string `json:"ort"`
 	// BusinessRole classifies the member for VAT purposes on credit notes.
 	// Valid values: "privat", "kleinunternehmer", "verein", "landwirt_pauschaliert",
 	// "unternehmen", "gemeinde_bga", "gemeinde_hoheitlich"
@@ -384,6 +393,9 @@ type Member struct {
 	SepaMandateSignedAt *time.Time `json:"sepa_mandate_signed_at,omitempty"`
 	SepaMandateSignedIP string     `json:"sepa_mandate_signed_ip,omitempty"`
 	SepaMandateText     string     `json:"sepa_mandate_text,omitempty"`
+	// SepaMandateQuelle: "" = online signed (onboarding/portal/service API),
+	// SepaMandateQuelleManuell = date entered by an admin (paper mandate, migration).
+	SepaMandateQuelle string `json:"sepa_mandate_quelle,omitempty"`
 	// ReferralCode (Migration 114) is a lazily-generated, unguessable token used to
 	// build this member's personal "Mitglieder werben Mitglieder" invite link. Empty
 	// until first requested via the member portal.
@@ -396,6 +408,41 @@ type Member struct {
 	// member; nil = the EEG's Standardtarif applies.
 	TariffScheduleID *uuid.UUID `json:"tariff_schedule_id,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
+}
+
+// ZaehlpunktShortDigits is how many trailing characters of the Zählpunkt are
+// printed when the Zählpunkt has an Anlagenname.
+const ZaehlpunktShortDigits = 13
+
+// ZaehlpunktLabel returns the Zählpunkt as printed on invoices and in reports.
+// Without Anlagenname: the full Zählpunkt. With Anlagenname: the last 13 characters
+// of the Zählpunkt (marked with a leading "…") followed by the full, never shortened
+// name: "…1000009227526 – PV Dach Süd".
+func ZaehlpunktLabel(zaehlpunkt, anlagenname string) string {
+	n := strings.TrimSpace(anlagenname)
+	if n == "" {
+		return zaehlpunkt
+	}
+	zp := []rune(strings.TrimSpace(zaehlpunkt))
+	short := string(zp)
+	if len(zp) > ZaehlpunktShortDigits {
+		short = "…" + string(zp[len(zp)-ZaehlpunktShortDigits:])
+	}
+	return short + " – " + n
+}
+
+// SepaMandateQuelleManuell marks a mandate date entered by an admin (paper mandate,
+// taken over from a previous system) instead of an online confirmation.
+const SepaMandateQuelleManuell = "manuell"
+
+// AccountHolderName returns the name of the IBAN's account holder for SEPA purposes
+// (debtor in pain.008, creditor in pain.001, debtor on the mandate PDF):
+// the explicit Kontoinhaber when set, otherwise the member's full name.
+func (m *Member) AccountHolderName() string {
+	if k := strings.TrimSpace(m.Kontoinhaber); k != "" {
+		return k
+	}
+	return strings.TrimSpace(m.Name1 + " " + m.Name2)
 }
 
 // EffectiveTariff describes which tariff plan is valid for a member right now.
@@ -459,8 +506,12 @@ type MeterPoint struct {
 	Strasse             string     `json:"strasse"` // optional, informational Standort-Adresse
 	Plz                 string     `json:"plz"`
 	Ort                 string     `json:"ort"`
-	ConsentID           string     `json:"consent_id"` // NB-assigned ConsentId from ZUSTIMMUNG_ECON; required for CM_REV_SP
-	CreatedAt           time.Time  `json:"created_at"`
+	ConsentID           string     `json:"consent_id"`  // NB-assigned ConsentId from ZUSTIMMUNG_ECON; required for CM_REV_SP
+	Umspannwerk         string     `json:"umspannwerk"` // optional, informational Umspannwerk of the Zählpunkt
+	// Anlagenname is the member-given name of the Zählpunkt/plant (e.g. "PV Dach Süd"),
+	// printed next to the Zählpunkt on invoices and in reports. Optional.
+	Anlagenname string    `json:"anlagenname"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // MeterPointRegistrationPeriod is one Anmeldung/Abmeldung period for a Zählpunkt.
@@ -633,6 +684,7 @@ type MemberStat struct {
 // AnnualReportMeterPoint is one meter point entry in the annual report member list.
 type AnnualReportMeterPoint struct {
 	Zaehlpunkt      string     `json:"zaehlpunkt"`
+	Anlagenname     string     `json:"anlagenname,omitempty"`
 	Energierichtung string     `json:"energierichtung"`
 	GenerationType  *string    `json:"generation_type,omitempty"`
 	RegistriertSeit *time.Time `json:"registriert_seit,omitempty"`
@@ -722,6 +774,7 @@ type OnboardingMeterPoint struct {
 	Strasse             string  `json:"strasse,omitempty"`              // optional Standort-Adresse
 	Plz                 string  `json:"plz,omitempty"`
 	Ort                 string  `json:"ort,omitempty"`
+	Anlagenname         string  `json:"anlagenname,omitempty"` // optional name of the Zählpunkt/plant
 }
 
 // OnboardingRequest tracks a new member signing up for an EEG.

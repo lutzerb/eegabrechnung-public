@@ -89,6 +89,11 @@ export default async function NewMemberPage({ params, searchParams }: Props) {
         beitritts_datum: (formData.get("beitritts_datum") as string) || undefined,
         austritts_datum: (formData.get("austritts_datum") as string) || undefined,
         tariff_schedule_id: (formData.get("tariff_schedule_id") as string) || null,
+        titel: (formData.get("titel") as string) || undefined,
+        telefon: (formData.get("telefon") as string) || undefined,
+        kontoinhaber: (formData.get("kontoinhaber") as string) || undefined,
+        bankname: (formData.get("bankname") as string) || undefined,
+        sepa_mandat_datum: (formData.get("sepa_mandat_datum") as string) || undefined,
       });
     } catch (err: unknown) {
       saveError = (err as { message?: string }).message || "Erstellen fehlgeschlagen.";
@@ -169,6 +174,16 @@ export default async function NewMemberPage({ params, searchParams }: Props) {
           </div>
 
           <div>
+            <label className={labelClass}>Titel</label>
+            <input
+              type="text"
+              name="titel"
+              placeholder="z. B. DI (FH), Mag."
+              className={inputClass}
+            />
+          </div>
+
+          <div>
             <label className={labelClass}>Mitgliedsnummer</label>
             <input
               type="text"
@@ -194,14 +209,25 @@ export default async function NewMemberPage({ params, searchParams }: Props) {
             </p>
           </div>
 
-          <div>
-            <label className={labelClass}>E-Mail</label>
-            <input
-              type="email"
-              name="email"
-              placeholder="max@example.com"
-              className={inputClass}
-            />
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>E-Mail</label>
+              <input
+                type="email"
+                name="email"
+                placeholder="max@example.com"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Telefon</label>
+              <input
+                type="tel"
+                name="telefon"
+                placeholder="+43 660 1234567"
+                className={inputClass}
+              />
+            </div>
           </div>
 
           <div>
@@ -212,6 +238,37 @@ export default async function NewMemberPage({ params, searchParams }: Props) {
               validatorName="iban"
               inputClassName={inputClass}
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>Kontoinhaber</label>
+              <input
+                type="text"
+                name="kontoinhaber"
+                placeholder="leer = Mitglied selbst"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Bank</label>
+              <input
+                type="text"
+                name="bankname"
+                className={inputClass}
+              />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 -mt-2">
+            Ein abweichender Kontoinhaber wird in SEPA-Dateien und im SEPA-Mandat als Zahlungspflichtiger verwendet.
+          </p>
+
+          <div>
+            <label className={labelClass}>SEPA-Mandat unterschrieben am</label>
+            <input type="date" name="sepa_mandat_datum" className={inputClass} />
+            <p className="text-xs text-slate-500 mt-1">
+              Für Papiermandate oder aus einem Altsystem übernommene Mandate. Leer = Anlagedatum des Mitglieds wird verwendet.
+            </p>
           </div>
 
           <div>

@@ -308,6 +308,7 @@ func parseHexColor(hex string) (r, g, b int, ok bool) {
 // (common) single-ZP case.
 type EnergyPeriodRow struct {
 	Zaehlpunkt            string
+	Anlagenname           string // optional, shown in the Zählpunkt heading
 	ZeitraumVon           time.Time
 	ZeitraumBis           time.Time
 	GesamtverbrauchKwh    float64
@@ -324,6 +325,7 @@ type EnergyPeriodRow struct {
 // member has generation meter points.
 type GenerationPeriodRow struct {
 	Zaehlpunkt           string
+	Anlagenname          string // optional, shown in the Zählpunkt heading
 	ZeitraumVon          time.Time
 	ZeitraumBis          time.Time
 	GesamteinspeisungKwh float64
@@ -822,7 +824,7 @@ func drawEnergyPeriodTable(pdf *fpdf.Fpdf, rows []EnergyPeriodRow, theme Invoice
 		pdf.SetFillColor(tr, tg, tb)
 		pdf.SetFont("Theme", "B", theme.size(-1.5))
 		pdf.SetTextColor(70, 70, 70)
-		pdf.CellFormat(fullW, theme.h(5.5), "Zählpunkt: "+zp, "1", 1, "L", true, 0, "")
+		pdf.MultiCell(fullW, theme.h(5.5), "Zählpunkt: "+zp, "1", "L", true)
 		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFillColor(255, 255, 255)
 		pdf.SetFont("Theme", "", theme.size(-1))
@@ -851,10 +853,10 @@ func drawEnergyPeriodTable(pdf *fpdf.Fpdf, rows []EnergyPeriodRow, theme Invoice
 			pdf.AddPage()
 			drawHeader()
 			if showZPHeadings {
-				drawZPHeading(r.Zaehlpunkt)
+				drawZPHeading(domain.ZaehlpunktLabel(r.Zaehlpunkt, r.Anlagenname))
 			}
 		} else if newZPGroup {
-			drawZPHeading(r.Zaehlpunkt)
+			drawZPHeading(domain.ZaehlpunktLabel(r.Zaehlpunkt, r.Anlagenname))
 		}
 		if showZPHeadings {
 			lastZP = r.Zaehlpunkt
@@ -935,7 +937,7 @@ func drawGenerationPeriodTable(pdf *fpdf.Fpdf, rows []GenerationPeriodRow, theme
 		pdf.SetFillColor(tr, tg, tb)
 		pdf.SetFont("Theme", "B", theme.size(-1.5))
 		pdf.SetTextColor(70, 70, 70)
-		pdf.CellFormat(fullW, theme.h(5.5), "Zählpunkt: "+zp, "1", 1, "L", true, 0, "")
+		pdf.MultiCell(fullW, theme.h(5.5), "Zählpunkt: "+zp, "1", "L", true)
 		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFillColor(255, 255, 255)
 		pdf.SetFont("Theme", "", theme.size(-1))
@@ -961,10 +963,10 @@ func drawGenerationPeriodTable(pdf *fpdf.Fpdf, rows []GenerationPeriodRow, theme
 			pdf.AddPage()
 			drawHeader()
 			if showZPHeadings {
-				drawZPHeading(r.Zaehlpunkt)
+				drawZPHeading(domain.ZaehlpunktLabel(r.Zaehlpunkt, r.Anlagenname))
 			}
 		} else if newZPGroup {
-			drawZPHeading(r.Zaehlpunkt)
+			drawZPHeading(domain.ZaehlpunktLabel(r.Zaehlpunkt, r.Anlagenname))
 		}
 		if showZPHeadings {
 			lastZP = r.Zaehlpunkt
@@ -1119,22 +1121,7 @@ func drawMpSubRowThemed(pdf *fpdf.Fpdf, theme InvoiceTheme, mps []MeterPointKwh)
 	}
 	pdf.SetFont("Theme", "", theme.size(-2.5))
 	pdf.SetTextColor(120, 120, 120)
-	if len(mps) == 1 {
-		pdf.CellFormat(colDesc+colKwh+colPrice, subH, "ZP: "+mps[0].Zaehlpunkt, "LB", 0, "L", false, 0, "")
-		pdf.CellFormat(0, subH, "", "RB", 1, "", false, 0, "")
-	} else {
-		for i, mp := range mps {
-			isLast := i == len(mps)-1
-			lBorder, bBorder, rBorder := "L", "", "R"
-			if isLast {
-				lBorder, bBorder, rBorder = "LB", "B", "RB"
-			}
-			pdf.CellFormat(colDesc, subH, "  "+mp.Zaehlpunkt, lBorder, 0, "L", false, 0, "")
-			pdf.CellFormat(colKwh, subH, formatKwh(mp.Kwh), bBorder, 0, "R", false, 0, "")
-			pdf.CellFormat(colPrice, subH, "", bBorder, 0, "", false, 0, "")
-			pdf.CellFormat(0, subH, "", rBorder, 1, "", false, 0, "")
-		}
-	}
+	drawMpLines(pdf, mps, colDesc, colKwh, colPrice, subH)
 	pdf.SetFont("Theme", "", theme.size(0))
 	pdf.SetTextColor(0, 0, 0)
 }
@@ -2133,14 +2120,9 @@ func creditNotePricingTableHeight(pdf *fpdf.Fpdf, theme InvoiceTheme, eeg *domai
 		h += rowH // single Einspeisung row
 	}
 	// drawMpSubRowThemed's subH is fixed at 4.5 and not theme-scaled — only
-	// the font (family + size) is theme-aware, row height stays constant.
-	if mpCount := len(generationMeterPoints); mpCount > 0 {
-		if mpCount == 1 {
-			h += 4.5
-		} else {
-			h += 4.5 * float64(mpCount)
-		}
-	}
+	// the font (family + size) is theme-aware. A long Anlagenname wraps onto
+	// extra lines (see drawMpLines), so count lines rather than meter points.
+	h += mpLinesHeight(pdf, generationMeterPoints, 80, 30, 40, 4.5)
 	return h
 }
 

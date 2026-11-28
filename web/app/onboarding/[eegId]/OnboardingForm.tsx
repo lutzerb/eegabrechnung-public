@@ -28,6 +28,8 @@ interface MeterPointEntry {
   strasse: string;
   plz: string;
   ort: string;
+  // optionaler Name des Zählpunkts (z. B. "PV Dach Süd"); kann in älteren Entwürfen fehlen
+  anlagenname?: string;
 }
 
 interface FormData {
@@ -61,7 +63,7 @@ interface StoredDraft {
 }
 
 function emptyMeterPoint(direction = "CONSUMPTION"): MeterPointEntry {
-  return { zaehlpunkt: "", direction, generationType: "", participationFactor: 100, strasse: "", plz: "", ort: "" };
+  return { zaehlpunkt: "", direction, generationType: "", participationFactor: 100, strasse: "", plz: "", ort: "", anlagenname: "" };
 }
 
 // A draft is only kept once something was actually typed. name1/name2 and email
@@ -656,6 +658,7 @@ export default function OnboardingForm({
           ...(mp.strasse.trim() ? { strasse: mp.strasse.trim() } : {}),
           ...(mp.plz.trim() ? { plz: mp.plz.trim() } : {}),
           ...(mp.ort.trim() ? { ort: mp.ort.trim() } : {}),
+          ...((mp.anlagenname ?? "").trim() ? { anlagenname: (mp.anlagenname ?? "").trim() } : {}),
         }));
 
       const res = await fetch(`/api/public/eegs/${eegId}/onboarding`, {
@@ -1415,6 +1418,20 @@ Datum der elektronischen Unterzeichnung: ${today}`;
                     </svg>
                   </button>
                 )}
+              </div>
+              <div className="mt-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Name des Zählpunkts (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={mp.anlagenname ?? ""}
+                  onChange={(e) => updateMeterPoint(index, "anlagenname", e.target.value)}
+                  placeholder={mp.direction === "GENERATION" ? "z. B. PV Dach Süd" : "z. B. Haushalt, Wärmepumpe"}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                />
+                <p className="text-xs text-slate-400 mt-1">Erscheint auf Ihren Rechnungen neben der Zählpunktnummer.</p>
               </div>
               <details className="mt-2" open={!!(mp.strasse || mp.plz || mp.ort)}>
                 <summary className="text-xs text-slate-500 cursor-pointer select-none">

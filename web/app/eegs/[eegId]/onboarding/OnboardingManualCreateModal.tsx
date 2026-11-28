@@ -12,6 +12,7 @@ interface MeterPoint {
   strasse?: string;
   plz?: string;
   ort?: string;
+  anlagenname?: string;
 }
 
 interface Props {
@@ -430,6 +431,17 @@ export default function OnboardingManualCreateModal({
                       </select>
                     </div>
                   )}
+                  <div>
+                    <label className="block text-xs text-slate-500 mb-1">Anlagenname (optional)</label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={mp.anlagenname || ""}
+                      onChange={(e) => updateMeterPoint(idx, "anlagenname", e.target.value)}
+                      placeholder="z. B. PV Dach Süd"
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
                   <details open={!!(mp.strasse || mp.plz || mp.ort)}>
                     <summary className="text-xs text-slate-500 cursor-pointer select-none">Standort (optional)</summary>
                     <div className="mt-2 space-y-2">

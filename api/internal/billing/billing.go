@@ -129,6 +129,10 @@ func (s *Service) meterPointKwhBreakdown(ctx context.Context, memberID uuid.UUID
 	if err != nil {
 		return nil, nil
 	}
+	names := map[string]string{}
+	for zp, m := range s.meterPointsByZaehlpunkt(ctx, memberID) {
+		names[zp] = m.Anlagenname
+	}
 	var rawConsTotal, rawGenTotal float64
 	for _, mp := range mpSums {
 		if mp.Direction == "CONSUMPTION" {
@@ -143,13 +147,13 @@ func (s *Service) meterPointKwhBreakdown(ctx context.Context, memberID uuid.UUID
 			if rawConsTotal > 0 {
 				kwh = mp.RawKwh / rawConsTotal * totalCons
 			}
-			consMPs = append(consMPs, invoice.MeterPointKwh{Zaehlpunkt: mp.Zaehlpunkt, Kwh: kwh})
+			consMPs = append(consMPs, invoice.MeterPointKwh{Zaehlpunkt: mp.Zaehlpunkt, Anlagenname: names[mp.Zaehlpunkt], Kwh: kwh})
 		} else {
 			kwh := 0.0
 			if rawGenTotal > 0 {
 				kwh = mp.RawKwh / rawGenTotal * totalGen
 			}
-			genMPs = append(genMPs, invoice.MeterPointKwh{Zaehlpunkt: mp.Zaehlpunkt, Kwh: kwh})
+			genMPs = append(genMPs, invoice.MeterPointKwh{Zaehlpunkt: mp.Zaehlpunkt, Anlagenname: names[mp.Zaehlpunkt], Kwh: kwh})
 		}
 	}
 	return consMPs, genMPs
@@ -273,6 +277,7 @@ func (s *Service) energyPeriodRows(ctx context.Context, memberID uuid.UUID, from
 		monthStart, monthEnd = s.clampToActiveWindow(ctx, mpByZP, periodCache, r.Zaehlpunkt, monthStart, monthEnd)
 		result = append(result, invoice.EnergyPeriodRow{
 			Zaehlpunkt:            r.Zaehlpunkt,
+			Anlagenname:           mpByZP[r.Zaehlpunkt].Anlagenname,
 			ZeitraumVon:           monthStart,
 			ZeitraumBis:           monthEnd,
 			GesamtverbrauchKwh:    r.WhTotal,
@@ -302,6 +307,7 @@ func (s *Service) generationPeriodRows(ctx context.Context, memberID uuid.UUID, 
 		monthStart, monthEnd = s.clampToActiveWindow(ctx, mpByZP, periodCache, r.Zaehlpunkt, monthStart, monthEnd)
 		result = append(result, invoice.GenerationPeriodRow{
 			Zaehlpunkt:           r.Zaehlpunkt,
+			Anlagenname:          mpByZP[r.Zaehlpunkt].Anlagenname,
 			ZeitraumVon:          monthStart,
 			ZeitraumBis:          monthEnd,
 			GesamteinspeisungKwh: r.WhTotal,

@@ -273,6 +273,7 @@ func main() {
 	r.Get("/api/v1/public/portal/documents/{docID}", eegDocumentHandler.PortalDownloadDocument)
 	r.Get("/api/v1/public/portal/meter-points", portalHandler.GetMeterPoints)
 	r.Post("/api/v1/public/portal/change-factor", portalHandler.ChangeParticipationFactor)
+	r.Post("/api/v1/public/portal/meter-point-name", portalHandler.ChangeMeterPointName)
 	r.Post("/api/v1/public/portal/sepa-mandate", portalHandler.ChangeSepaMandate)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/email-change", portalHandler.RequestEmailChange)
 	r.Post("/api/v1/public/portal/email-change/confirm/{token}", portalHandler.ConfirmEmailChange)

@@ -80,7 +80,7 @@ func (r *MemberRepository) CreateWithExternalID(ctx context.Context, m *domain.M
 // SetMandateFields setzt die Mandats-Nachweisfelder (IBAN bleibt unberührt).
 func (r *MemberRepository) SetMandateFields(ctx context.Context, memberID uuid.UUID, signedAt *time.Time, ip, text string) error {
 	_, err := r.db.Exec(ctx,
-		`UPDATE members SET sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4 WHERE id = $1`,
+		`UPDATE members SET sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4, sepa_mandate_quelle = '' WHERE id = $1`,
 		memberID, signedAt, ip, text)
 	if err != nil {
 		return fmt.Errorf("set mandate fields: %w", err)

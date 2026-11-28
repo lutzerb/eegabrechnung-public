@@ -155,7 +155,7 @@ func SampleFixtureData() (*domain.EEG, *domain.Member, *domain.Invoice, VATOptio
 			{Zaehlpunkt: zp2, Kwh: 110.41},
 		},
 		GenerationMeterPointKwh: []MeterPointKwh{
-			{Zaehlpunkt: zp3, Kwh: genKwh},
+			{Zaehlpunkt: zp3, Anlagenname: "PV Dach Süd", Kwh: genKwh},
 		},
 		MeterFeeEur:             meterFee,
 		ParticipationFeeEur:     participFee,
@@ -203,6 +203,7 @@ func SampleFixtureData() (*domain.EEG, *domain.Member, *domain.Invoice, VATOptio
 	generationRows := []GenerationPeriodRow{
 		{
 			Zaehlpunkt:           zp3,
+			Anlagenname:          "PV Dach Süd",
 			ZeitraumVon:          time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
 			ZeitraumBis:          time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC),
 			GesamteinspeisungKwh: genAprTotal,
@@ -211,6 +212,7 @@ func SampleFixtureData() (*domain.EEG, *domain.Member, *domain.Invoice, VATOptio
 		},
 		{
 			Zaehlpunkt:           zp3,
+			Anlagenname:          "PV Dach Süd",
 			ZeitraumVon:          time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 			ZeitraumBis:          time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC),
 			GesamteinspeisungKwh: genMayTotal,
