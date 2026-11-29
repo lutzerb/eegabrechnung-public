@@ -2,10 +2,13 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -43,6 +46,19 @@ func (h *MeterPointHandler) SetOnboardingRepo(repo *repository.OnboardingReposit
 	h.onboardingRepo = repo
 }
 
+// maxAnlagennameLen limits the Zählpunkt name (printed on invoices next to the Zählpunkt).
+const maxAnlagennameLen = 60
+
+// limitRunes cuts s to at most n characters (used where input can't be rejected,
+// e.g. the public onboarding form at convert time).
+func limitRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:n]))
+}
+
 type meterPointRequest struct {
 	Zaehlpunkt          string  `json:"zaehlpunkt"`
 	Energierichtung     string  `json:"energierichtung"`
@@ -56,6 +72,8 @@ type meterPointRequest struct {
 	Strasse             *string `json:"strasse"` // optional Standort-Adresse; nil = unchanged on update, "" = clear
 	Plz                 *string `json:"plz"`
 	Ort                 *string `json:"ort"`
+	Umspannwerk         *string `json:"umspannwerk"` // optional; nil = unchanged on update, "" = clear
+	Anlagenname         *string `json:"anlagenname"` // optional name of the Zählpunkt; nil = unchanged, "" = clear
 }
 
 // CreateMeterPoint godoc
@@ -98,6 +116,10 @@ func (h *MeterPointHandler) CreateMeterPoint(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	if req.Anlagenname != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Anlagenname)) > maxAnlagennameLen {
+		jsonError(w, fmt.Sprintf("anlagenname: höchstens %d Zeichen", maxAnlagennameLen), http.StatusBadRequest)
+		return
+	}
 	if req.Zaehlpunkt == "" {
 		jsonError(w, "zaehlpunkt is required", http.StatusBadRequest)
 		return
@@ -138,6 +160,8 @@ func (h *MeterPointHandler) CreateMeterPoint(w http.ResponseWriter, r *http.Requ
 	if req.Ort != nil {
 		mp.Ort = cleanText(*req.Ort)
 	}
+	applyOptionalText(&mp.Umspannwerk, req.Umspannwerk)
+	applyOptionalText(&mp.Anlagenname, req.Anlagenname)
 	if req.RegistriertSeit != "" {
 		t, err := time.Parse("2006-01-02", req.RegistriertSeit)
 		if err != nil {
@@ -228,6 +252,10 @@ func (h *MeterPointHandler) UpdateMeterPoint(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	if req.Anlagenname != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Anlagenname)) > maxAnlagennameLen {
+		jsonError(w, fmt.Sprintf("anlagenname: höchstens %d Zeichen", maxAnlagennameLen), http.StatusBadRequest)
+		return
+	}
 
 	if req.Energierichtung != "" {
 		existing.Energierichtung = req.Energierichtung
@@ -254,6 +282,8 @@ func (h *MeterPointHandler) UpdateMeterPoint(w http.ResponseWriter, r *http.Requ
 	if req.Ort != nil {
 		existing.Ort = cleanText(*req.Ort)
 	}
+	applyOptionalText(&existing.Umspannwerk, req.Umspannwerk)
+	applyOptionalText(&existing.Anlagenname, req.Anlagenname)
 	previousAbgemeldetAm := existing.AbgemeldetAm
 	if req.AbgemeldetAm == "clear" {
 		existing.AbgemeldetAm = nil

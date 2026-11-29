@@ -965,14 +965,14 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Exports a complete JSON snapshot of all EEG data including members, meter points, tariff schedules, billing runs, invoices, participations, and energy readings. The file is returned as a downloadable attachment.",
+                "description": "Exports a JSON snapshot of EEG data. By default includes everything: members, meter points, tariff schedules, billing runs, invoices, participations, and energy readings. Pass ?sections=members,meter_points,... (comma-separated) to export only a subset. The file is returned as a downloadable attachment.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "System"
                 ],
-                "summary": "Export full EEG data snapshot",
+                "summary": "Export full or partial EEG data snapshot",
                 "parameters": [
                     {
                         "type": "string",
@@ -980,6 +980,12 @@ const docTemplate = `{
                         "name": "eegID",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated list of sections to include (members,meter_points,tariff_schedules,billing_runs,invoices,participations,readings); omitted = all",
+                        "name": "sections",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1009,6 +1015,59 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/billing/camt053": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Liest alle TxDtls-EndToEndIds aus dem CAMT.053. Jede EndToEndId, die einer Rechnung entspricht (UUID ohne Bindestriche), wird als bezahlt markiert (status=paid, paid_at=Buchungsdatum).",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Billing"
+                ],
+                "summary": "CAMT.053 Kontoauszug importieren und Rechnungen als bezahlt markieren",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "CAMT.053 XML-Datei",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "matched, not_found, already_paid",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1443,6 +1502,14 @@ const docTemplate = `{
                         "description": "Abrechnungslauf-ID (UUID); nur bei der Lauf-Route",
                         "name": "runID",
                         "in": "path"
+                    },
+                    {
+                        "description": "Optional: {\\",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "type": "object"
+                        }
                     }
                 ],
                 "responses": {
@@ -1460,6 +1527,62 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Interner Fehler",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/billing/runs/{runID}/send-preview": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Rendert Betreff und Text der Rechnungs-E-Mail für eine Rechnung des Laufs inklusive optionaler Anmerkung, ohne etwas zu versenden. Ohne invoice_id wird die erste versendbare Rechnung verwendet.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Abrechnung"
+                ],
+                "summary": "Vorschau der Versand-E-Mail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Abrechnungslauf-ID (UUID)",
+                        "name": "runID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Betreff, Text, Empfänger, Auswahlliste",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "400": {
+                        "description": "Ungültige Eingabe",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "404": {
+                        "description": "Lauf nicht gefunden oder keine versendbare Rechnung",
                         "schema": {
                             "type": "object"
                         }
@@ -1697,6 +1820,12 @@ const docTemplate = `{
                         "description": "Number of messages to skip for pagination (default 0)",
                         "name": "offset",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by Zählpunkt (substring match, extracted from the message XML at ingest time)",
+                        "name": "zaehlpunkt",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1804,6 +1933,61 @@ const docTemplate = `{
                 }
             }
         },
+        "/eegs/{eegID}/eda/netzbetreiber": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Derives the distinct set of Netzbetreiber from the EEG's currently active meter points (Zählpunkt prefix). Primarily useful for BEG communities, which can span multiple grid operators.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "EDA"
+                ],
+                "summary": "List currently active Netzbetreiber",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/handler.activeNetzbetreiberResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/eegs/{eegID}/eda/podlist": {
             "post": {
                 "security": [
@@ -1845,6 +2029,170 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/eda/podlist/apply": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Applies the applicable (non-informational) diffs found by GET .../podlist/reconcile for the given meter points. Only meter_point_ids are accepted from the client — the Netzbetreiber-reported values are always re-derived server-side from stored EC_PODLIST messages, never trusted from the request body.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "EDA"
+                ],
+                "summary": "Zählpunktdaten-Abgleich übernehmen",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Meter point IDs to reconcile",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.podListApplyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/handler.podListApplyResultItem"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/eda/podlist/reconcile": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Compares our stored meter point data (Teilnahmefaktor, Energierichtung, Consent-ID, Anlagentyp, Registrierungsdaten) against the latest Netzbetreiber-reported state from all stored EC_PODLIST (Zählpunktliste) responses for this EEG, and returns proposed changes for review.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "EDA"
+                ],
+                "summary": "Teilnahmefaktor-/Zählpunktdaten-Abgleich (EC_PODLIST)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.podListReconcileResponse"
                         }
                     },
                     "401": {
@@ -1977,6 +2325,80 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/eda/processes/{processID}/messages": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the messages the worker matched to this EDA process (via ConversationID or, for DATEN_CRMSG, Zählpunkt+period overlap), oldest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "List EDA messages for a single process",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "EDA process UUID",
+                        "name": "processID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/domain.EDAMessage"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -2259,6 +2681,138 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/eda/zaehlerstandsgang/fehlende-daten": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For every registration period of every Zählpunkt ever registered in this EEG (meter_point_registration_periods, regardless of current member status), finds contiguous date ranges lacking a full day of L1/L2 energy_readings, and flags whether the Zählpunkt has an in-flight (pending/sent) CR_REQ_PT process. Read-only — does not send anything.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "EDA"
+                ],
+                "summary": "Preview missing CR_REQ_PT data across all Zählpunkte/periods",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.fehlendeDatenPreviewResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/eda/zaehlerstandsgang/perioden": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the full Anmeldung/Abmeldung history (meter_point_registration_periods) for a raw Zählpunkt string, oldest first. Used by the \"Nur aktive Perioden anfordern\" option on CR_REQ_PT — works for any Zählpunkt (free-typed or from the picker), not just ones with a local meter_points row.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "EDA"
+                ],
+                "summary": "List registration periods for a Zählpunkt",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Zählpunkt ID",
+                        "name": "zaehlpunkt",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.MeterPointRegistrationPeriod"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -2735,6 +3289,110 @@ const docTemplate = `{
                         "description": "Interner Fehler",
                         "schema": {
                             "type": "object"
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/import/stammdaten/template": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Gibt eine leere XLSX-Datei im eegabrechnung-Importformat zurück (nur Spaltenköpfe, keine Daten).",
+                "produces": [
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ],
+                "tags": [
+                    "Energiedaten"
+                ],
+                "summary": "Leere Stammdaten-Vorlage herunterladen",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/invoice-design/preview": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Renders a sample invoice PDF with fixture data using the given (not necessarily saved) design parameters, and the EEG's real logo. Nothing is persisted.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/pdf"
+                ],
+                "tags": [
+                    "EEGs"
+                ],
+                "summary": "Preview invoice design",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Design parameters to preview",
+                        "name": "design",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.previewDesignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Sample PDF",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -3323,6 +3981,136 @@ const docTemplate = `{
                 }
             }
         },
+        "/eegs/{eegID}/members/bulk-kundenkonto": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Assigns sequential Kundenkonto numbers to every member of this EEG without one yet (or, if member_ids is given, that subset), starting after the current max and floored at kundenkonto_start. Admin only. This endpoint is single-EEG-scoped; to cover several EEGs, call it once per EEG.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitglieder"
+                ],
+                "summary": "Bulk-assign Kundenkonto numbers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional member_ids subset",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkKundenkontoRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/members/bulk-tariff-plan": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Assigns an active EEG-wide tariff plan (or null = Standardtarif) to the given members, or to all members of the EEG when all=true. Admin only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitglieder"
+                ],
+                "summary": "Bulk-assign a tariff plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "tariff_schedule_id plus member_ids or all",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.bulkTariffPlanRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/members/next-kundenkonto": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns one more than the highest existing numeric Kundenkonto in this EEG, floored at the EEG's kundenkonto_start. Purely advisory (used to prefill the create-member form) — not reserved, not locked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitglieder"
+                ],
+                "summary": "Suggest next Kundenkonto value",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/eegs/{eegID}/members/{memberID}": {
             "get": {
                 "security": [
@@ -3778,6 +4566,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/eegs/{eegID}/members/{memberID}/sepa-mandat/history": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns past mandate snapshots (IBAN, signature date/IP/text) archived whenever the member's IBAN changed, newest first. Kept for archival/audit purposes.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitglieder"
+                ],
+                "summary": "List archived SEPA mandate history for a member",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Member UUID",
+                        "name": "memberID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.SepaMandateHistoryEntry"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/eegs/{eegID}/meter-points/{meterPointID}": {
             "get": {
                 "security": [
@@ -3992,6 +4833,166 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/meter-points/{meterPointID}/history": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the full Anmeldung/Abmeldung history for this meter point's Zählpunkt: confirmed periods plus the individual EDA process attempts (sent, confirmed, rejected, error), oldest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Zählpunkte"
+                ],
+                "summary": "Get meter point registration history",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Meter point UUID",
+                        "name": "meterPointID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.meterPointHistoryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/meter-points/{meterPointID}/readings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns paginated energy_readings rows for one meter point, each enriched with\nthe individual OBIS-code values/quality parsed live from the matching raw EDA\nmessages (energy_readings only stores one merged \"worst quality\" per slot).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Zählpunkte"
+                ],
+                "summary": "List raw energy readings for one meter point (admin debug view)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG UUID",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Meter point UUID",
+                        "name": "meterPointID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start datetime (YYYY-MM-DDTHH:MM) or date (YYYY-MM-DD), Vienna time, inclusive",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End datetime (YYYY-MM-DDTHH:MM) or date (YYYY-MM-DD), Vienna time, inclusive (a bare date is extended to end-of-day)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, default 100, max 500",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page offset, default 0",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.meterPointReadingsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Meter point not found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -4744,7 +5745,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Restores all EEG data from a previously exported JSON backup file. The operation runs inside a single database transaction: existing data for the EEG is deleted in FK-safe order, then all records from the backup are re-inserted. The backup file must be uploaded as multipart/form-data with field name 'file'. Only backup version '1' is supported.",
+                "description": "Restores EEG data from a previously exported JSON backup file. Runs inside a single database transaction. Only the sections present in the backup's \"included\" list are touched — a partial backup (e.g. Stammdaten only, no readings/invoices) leaves the target EEG's other sections completely untouched instead of deleting them. Legacy backup files without an \"included\" field are treated as full backups (all sections), matching the previous behavior. The backup file must be uploaded as multipart/form-data with field name 'file'. Only backup version '1' is supported.",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -4773,12 +5774,10 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "counts of restored records",
+                        "description": "restored: counts per restored section; skipped: sections left untouched",
                         "schema": {
                             "type": "object",
-                            "additionalProperties": {
-                                "type": "integer"
-                            }
+                            "additionalProperties": true
                         }
                     },
                     "400": {
@@ -5130,7 +6129,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Gibt alle Tarifpläne (TariffSchedules) einer EEG zurück.",
+                "description": "Gibt alle Tarifpläne (TariffSchedules) einer EEG zurück, oder — wenn über die member-gescopte Route aufgerufen — nur die Individualtarife eines Mitglieds.",
                 "produces": [
                     "application/json"
                 ],
@@ -5177,7 +6176,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Legt einen neuen Tarifplan für eine EEG an. Granularität: annual, monthly, daily, quarter_hour (Standard: monthly).",
+                "description": "Legt einen neuen Tarifplan für eine EEG (oder, über die member-gescopte Route, ein Individualtarif für ein Mitglied) an. Granularität: annual, monthly, daily, quarter_hour (Standard: monthly).",
                 "consumes": [
                     "application/json"
                 ],
@@ -5292,7 +6291,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Aktualisiert Name und Granularität eines bestehenden Tarifplans.",
+                "description": "Aktualisiert Name, Granularität und (bei Individualtarifen) die Override-Felder eines bestehenden Tarifplans.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5408,7 +6407,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Aktiviert einen Tarifplan für die EEG. Pro EEG kann nur ein Tarifplan gleichzeitig aktiv sein. Gibt 409 zurück, wenn bereits ein anderer aktiv ist.",
+                "description": "Aktiviert (gibt frei) einen Tarifplan. EEG-weite Pläne können parallel aktiv sein und Mitgliedern zugewiesen werden; pro Mitglied ist nur ein Individualtarif gleichzeitig aktiv.",
                 "produces": [
                     "application/json"
                 ],
@@ -5445,12 +6444,6 @@ const docTemplate = `{
                             "type": "object"
                         }
                     },
-                    "409": {
-                        "description": "Ein anderer Tarifplan ist bereits aktiv",
-                        "schema": {
-                            "type": "object"
-                        }
-                    },
                     "500": {
                         "description": "Interner Fehler",
                         "schema": {
@@ -5465,7 +6458,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Deaktiviert den aktiven Tarifplan, ohne ihn zu löschen.",
+                "description": "Deaktiviert einen Tarifplan, ohne ihn zu löschen. Der Standardtarif und Pläne mit zugewiesenen Mitgliedern können nicht deaktiviert werden (409).",
                 "produces": [
                     "application/json"
                 ],
@@ -5504,6 +6497,53 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Interner Fehler",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        },
+        "/eegs/{eegID}/tariffs/{scheduleID}/default": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Macht einen EEG-weiten Tarifplan zum Standardtarif (gilt für alle Mitglieder ohne Zuweisung und ohne Individualtarif). Der Plan wird dabei aktiviert; Gebühren-Overrides am Plan werden entfernt.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tarifpläne"
+                ],
+                "summary": "Standardtarif festlegen",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "EEG ID (UUID)",
+                        "name": "eegID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tarifplan-ID (UUID)",
+                        "name": "scheduleID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "is_default: true",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "404": {
+                        "description": "Tarifplan nicht gefunden",
                         "schema": {
                             "type": "object"
                         }
@@ -5802,6 +6842,26 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/netzbetreiber-prefixes": {
+            "get": {
+                "description": "Returns all known Zählpunkt-prefixes and historical prefix overrides, for client-side Zählpunkt validation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Onboarding"
+                ],
+                "summary": "List known Netzbetreiber prefixes",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.netzbetreiberPrefixesResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/public/onboarding/resend-token": {
             "post": {
                 "description": "Looks up a pending onboarding request by email + EEG ID, issues a fresh magic token, and resends the status link email. Always returns HTTP 200 to avoid email enumeration.",
@@ -5894,6 +6954,125 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/public/portal/community-energy": {
+            "get": {
+                "description": "Returns EEG-wide aggregated energy readings (Gesamterzeugung, Bezug EEG, Restbedarf etc.), scoped to the authenticated member's own EEG. Requires the EEG's portal_show_community_stats flag to be enabled; returns 403 otherwise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "Get EEG-wide community energy summary for the portal",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, exclusive)",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "year, quarter, month, day, or 15min (default: month)",
+                        "name": "granularity",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.EnergySummaryRow"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/public/portal/eegs": {
+            "get": {
+                "description": "Returns every active EEG membership sharing the current session's member email, within the same organization — the set of EEGs the member can switch to.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "List the EEGs reachable from the current portal session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "eeg_id": {
+                                        "type": "string"
+                                    },
+                                    "eeg_name": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -6077,6 +7256,155 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/portal/load-peaks": {
+            "get": {
+                "description": "Je Verbrauchs-Zählpunkt des Mitglieds die höchste Viertelstunden-Leistung (kW) jedes Wiener Kalendermonats, die Anzahl der Viertelstunden und Tage über 10 kW sowie die Datenabdeckung. Der laufende Monat ist enthalten (current=true). 404, wenn die EEG den Tab nicht zeigt.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "Lastspitze: Monatsspitzen der letzten 12 Monate",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.loadPeaksResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/public/portal/load-peaks/detail": {
+            "get": {
+                "description": "Viertelstunden-Leistung (kW) eines Verbrauchs-Zählpunkts des Mitglieds für einen Wiener Kalendermonat als Tage × 96, dazu die fünf höchsten Viertelstunden. Nur Monate aus der Übersicht (letzte 12). 404, wenn die EEG den Tab nicht zeigt.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "Lastspitze: jede Viertelstunde eines Monats",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Verbrauchs-Zählpunkt (UUID)",
+                        "name": "meter_point_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Monat YYYY-MM",
+                        "name": "month",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.loadPeakDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/public/portal/logout": {
+            "post": {
+                "description": "Invalidates the session token on the server. Always answers 204, also for unknown or expired tokens.",
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "End the current portal session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/public/portal/me": {
             "get": {
                 "description": "Returns the member record and associated EEG details for the portal session identified by the X-Portal-Session header.",
@@ -6125,9 +7453,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/public/portal/open-balance": {
+            "get": {
+                "description": "Bruttosaldo des Mitglieds seit der letzten Rechnung bis zum letzten vollständig gelieferten Tag, gerechnet wie die Abrechnung. enabled=false, wenn die EEG keinen Mindestbetrag gesetzt hat.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "Bisher offener Betrag seit der letzten Rechnung",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.openBalanceResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/public/portal/request-link": {
             "post": {
-                "description": "Looks up the member by email (and optionally eeg_id) and sends a magic login link by email. If the email is associated with multiple EEGs and no eeg_id is given, returns a list of EEG choices for the user to select. Always returns HTTP 200 to avoid email enumeration.",
+                "description": "Looks up the member by email (and optionally eeg_id) and sends a magic login link by email. If the email is associated with multiple EEGs and no eeg_id is given, the alphabetically-first EEG is used automatically; the member can switch EEGs from inside the portal afterwards. Always returns HTTP 200 to avoid email enumeration.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6176,12 +7551,91 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/public/portal/switch-eeg": {
+            "post": {
+                "description": "Issues a new session token scoped to a different EEG membership sharing the current session's member email. Returns the same shape as exchange/login-password.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mitgliederportal"
+                ],
+                "summary": "Switch the active EEG for the current portal session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Portal session token",
+                        "name": "X-Portal-Session",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Target EEG ID",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "eeg_id": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "session_token, member_id, eeg_id",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "eeg_id is not one of the session email's own memberships",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
         "domain.BillingRun": {
             "type": "object",
             "properties": {
+                "billing_type": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -6193,6 +7647,12 @@ const docTemplate = `{
                 },
                 "invoice_count": {
                     "type": "integer"
+                },
+                "member_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "period_end": {
                     "type": "string"
@@ -6250,6 +7710,10 @@ const docTemplate = `{
                 "direction": {
                     "type": "string"
                 },
+                "eda_process_id": {
+                    "description": "links to the originating eda_processes row, when matched",
+                    "type": "string"
+                },
                 "error_msg": {
                     "type": "string"
                 },
@@ -6300,6 +7764,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "customer_notified_at": {
+                    "type": "string"
+                },
                 "date_to": {
                     "description": "ECMPList DateTo",
                     "type": "string"
@@ -6339,15 +7806,28 @@ const docTemplate = `{
                     "description": "Joined field — only populated by ListByEEG, empty in other queries.",
                     "type": "string"
                 },
+                "meter_owner_name": {
+                    "type": "string"
+                },
                 "meter_point_id": {
                     "type": "string"
                 },
                 "participation_factor": {
                     "type": "number"
                 },
+                "portal_approval_url": {
+                    "type": "string"
+                },
                 "process_type": {
                     "description": "EC_REQ_ONL, EC_REQ_OFF, CM_REV_SP, EC_PRTFACT_CHG, CR_REQ_PT",
                     "type": "string"
+                },
+                "response_codes": {
+                    "description": "Response info from inbound CMNotification (populated by worker on ANTWORT/ZUSTIMMUNG_ECON).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "share_type": {
                     "description": "GC, RC_R, RC_L, CC, NONE, MULTI",
@@ -6443,11 +7923,16 @@ const docTemplate = `{
                     "description": "discount on consumption in %",
                     "type": "number"
                 },
-                "eda_imap_host": {
-                    "description": "Per-EEG EDA credentials (IMAP polling + SMTP send to edanet.at).\nPasswords are stored encrypted in the DB; the repository decrypts them.\nReturned as \"***\" via API if set; send empty or \"***\" to keep existing.",
+                "display_name": {
+                    "description": "Optional alias shown everywhere except legally binding documents (invoice\nRechnungssteller block, SEPA XML/mandate, onboarding declaration) - those\nalways use Name. Empty means \"no alias\", see DisplayNameOrName.",
                     "type": "string"
                 },
-                "eda_imap_password": {
+                "eda_dis_model": {
+                    "description": "ECDisModel declared to the Netzbetreiber for this community: S (statisch) | D (dynamisch, default)",
+                    "type": "string"
+                },
+                "eda_imap_host": {
+                    "description": "Per-EEG EDA credentials (IMAP polling + SMTP send to edanet.at).\nPasswords are stored encrypted in the DB; the repository decrypts them for\ninternal use (worker, mail send) but they are NEVER serialized to JSON\n(json:\"-\") — API responses and backups only carry the Has* flags below.\nUpdates send the password via the handler's own request struct; empty\nmeans \"keep existing\".",
                     "type": "string"
                 },
                 "eda_imap_user": {
@@ -6467,9 +7952,6 @@ const docTemplate = `{
                 "eda_smtp_host": {
                     "type": "string"
                 },
-                "eda_smtp_password": {
-                    "type": "string"
-                },
                 "eda_smtp_user": {
                     "type": "string"
                 },
@@ -6477,9 +7959,21 @@ const docTemplate = `{
                     "description": "EDA communication settings (Austrian MaKo protocol)",
                     "type": "string"
                 },
+                "energy_imbalance_threshold_promille": {
+                    "description": "EnergyImbalanceThresholdPromille is the tolerance (‰ of the larger total) for the\ncommunity-wide generation-vs-consumption balance warning on billing runs. Default 1 (=0.1%).",
+                    "type": "number"
+                },
                 "energy_price": {
                     "description": "consumer work price ct/kWh (net)",
                     "type": "number"
+                },
+                "extra_meters_enabled": {
+                    "description": "ExtraMetersEnabled toggles the Zusatzzähler feature (manually-read submeters,\ne.g. Wärmepumpe) for this EEG. Default false — the UI only shows the extra-meter\nmanagement pages/cards when this is on.",
+                    "type": "boolean"
+                },
+                "fee_billing_mode": {
+                    "description": "Controls how fixed fees (meter/participation fee, Zählpunktsgebühr) are charged:\nper_month (default: fee × started calendar months of the billing period) | per_invoice (once per billing run)",
+                    "type": "string"
                 },
                 "free_kwh": {
                     "description": "complimentary kWh per member per period",
@@ -6496,6 +7990,10 @@ const docTemplate = `{
                 "gemeinschaft_id": {
                     "type": "string"
                 },
+                "gemeinschaft_typ": {
+                    "description": "EEG, GEA, BEG, P2P or EVA",
+                    "type": "string"
+                },
                 "generate_credit_notes": {
                     "description": "Credit note settings (for VAT-liable producers)",
                     "type": "boolean"
@@ -6504,6 +8002,16 @@ const docTemplate = `{
                     "description": "Founding date — coverage tool will not flag days before this as missing",
                     "type": "string"
                 },
+                "has_eda_imap_password": {
+                    "description": "Read-only indicators whether an (encrypted) password is stored — lets the\nUI show \"Passwort gesetzt\" without ever transporting the secret itself.",
+                    "type": "boolean"
+                },
+                "has_eda_smtp_password": {
+                    "type": "boolean"
+                },
+                "has_smtp_password": {
+                    "type": "boolean"
+                },
                 "iban": {
                     "description": "SEPA banking details for payment file generation",
                     "type": "string"
@@ -6511,8 +8019,119 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "invoice_accent_color": {
+                    "description": "hex, e.g. \"#c9b89a\"",
+                    "type": "string"
+                },
+                "invoice_always_show_zaehlpunkt": {
+                    "description": "Forces the \"individuell\" design's Zählpunkt sub-heading band to show\neven when the invoice covers only a single Zählpunkt (see\nInvoiceTheme.AlwaysShowZaehlpunkt / showZPHeadings in pdf_theme.go).",
+                    "type": "boolean"
+                },
+                "invoice_chart_color_community_bezug": {
+                    "description": "Per-segment hex colors for the percentage chart variant only (see\nInvoiceTheme.ChartColor* / drawPercentBarChartThemed in pdf_theme.go) — the\nabsolute chart (drawBarChartThemed) keeps its own fixed blue/green.",
+                    "type": "string"
+                },
+                "invoice_chart_color_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_color_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_color_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community": {
+                    "description": "Legend/axis label overrides for the Verbrauchsentwicklungsgrafik (see\nInvoiceTheme.ChartLabel* / drawBarChartThemed / drawPercentBarChartThemed) —\nempty falls back to the hardcoded German default, same convention as\nInvoiceChartTitle. Community*/Netzbezug/Resteinspeisung apply to the\npercentage chart variant; Bezug/Einspeisung apply to the absolute chart.",
+                    "type": "string"
+                },
+                "invoice_chart_label_community_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_title": {
+                    "description": "Optional custom title for the Verbrauchsentwicklungsgrafik; empty falls back\nto the chart type's built-in default title (see InvoiceTheme.ChartTitle).",
+                    "type": "string"
+                },
+                "invoice_chart_type": {
+                    "description": "Which Verbrauchsentwicklungsgrafik the \"individuell\" design shows: \"absolute\"\n(default, kWh bar chart) or \"percentage\" (100%-stacked Community-vs-Netz/Rest\nchart, see InvoiceTheme.ChartType / drawPercentBarChartThemed in pdf_theme.go).",
+                    "type": "string"
+                },
+                "invoice_compact_ku_amount": {
+                    "description": "Kleinunternehmer-EEG (UseVat=false) im \"individuell\"-Design: statt Netto/USt 0 %/Brutto\nnur eine Zeile \"Betrag Bezug\" (mit § 6 Z 27-Hinweis), siehe InvoiceTheme.CompactKuAmount.",
+                    "type": "boolean"
+                },
+                "invoice_design": {
+                    "description": "Invoice visual design: \"standard\" (default fpdf layout) or \"individuell\" (alternate\nOikos-style layout, see internal/invoice/pdf_theme.go). The four fields below are only\napplied when InvoiceDesign == \"individuell\".",
+                    "type": "string"
+                },
+                "invoice_email_body": {
+                    "type": "string"
+                },
+                "invoice_email_subject": {
+                    "description": "Free-form template for the Rechnung/Gutschrift dispatch email's subject/body.\nEmpty (default) = fall back to the hardcoded text in invoice/email.go.\nSupports {{name}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/\n{{dokumenttyp}}/{{rechnungsnummer}}/{{zeitraum}}/{{zeitraum_von}}/{{zeitraum_bis}}/\n{{betrag}}/{{bezug_kwh}}/{{einspeisung_kwh}}/{{bezug_zeile}}/{{einspeisung_zeile}}/\n{{gesamtbetrag_zeile}}/{{zahlungshinweis}}/{{portal_link}}.",
+                    "type": "string"
+                },
+                "invoice_energy_label_abnahme_energiegemeinschaft": {
+                    "type": "string"
+                },
+                "invoice_energy_label_community_verbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamteinspeisung": {
+                    "description": "Column headers for the generation-side counterpart table (Gesamteinspeisung/\nAbnahme durch Energiegemeinschaft/Resteinspeisung, see drawGenerationPeriodTable)\n— rendered alongside the consumption table above when the member has generation.",
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamtverbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_energy_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_bis": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_von": {
+                    "description": "Column headers for the \"individuell\" design's energy breakdown table\n(see internal/invoice/pdf_theme.go's drawEnergyPeriodTable). Not used by\nthe standard design (no equivalent table there).",
+                    "type": "string"
+                },
+                "invoice_font_family": {
+                    "description": "dejavu | roboto | opensans | ptserif",
+                    "type": "string"
+                },
+                "invoice_font_size": {
+                    "description": "pt, 8-12",
+                    "type": "integer"
+                },
+                "invoice_footer_mode": {
+                    "description": "How InvoiceFooterText is rendered by the \"individuell\" design (pdf_theme.go):\n\"inline\" (default) draws it once after the content, on whichever page that\nlands on — \"page\" registers it as a real fpdf page footer, repeated at a fixed\nposition at the bottom of every page. Ignored by the standard design, which\nalways renders the footer inline.",
+                    "type": "string"
+                },
                 "invoice_footer_text": {
                     "type": "string"
+                },
+                "invoice_logo_left": {
+                    "type": "boolean"
+                },
+                "invoice_logo_scale": {
+                    "description": "Logo height scale factor for the \"individuell\" design (see\nInvoiceTheme.LogoScale in pdf_theme.go); 1.0 = unscaled (auto-matches\nthe EEG address block height). Valid range 0.5-2.5.",
+                    "type": "number"
                 },
                 "invoice_number_digits": {
                     "type": "integer"
@@ -6524,22 +8143,59 @@ const docTemplate = `{
                     "description": "first invoice number for this EEG",
                     "type": "integer"
                 },
+                "invoice_payment_notice_mode": {
+                    "description": "Controls the \"Zahlungshinweis\" paragraph on consumer invoices (and, when not\n\"none\", the Gutschrift's \"Auszahlung\" paragraph too): sepa_lastschrift\n(default) | ueberweisung | custom | none",
+                    "type": "string"
+                },
+                "invoice_payment_notice_text": {
+                    "description": "Free-text template used when InvoicePaymentNoticeMode == \"custom\". Supports\n{betrag}/{iban}/{eeg_iban}/{eeg_bic}/{datum} placeholders (same convention\nas OnboardingContractText's {iban}/{datum}).",
+                    "type": "string"
+                },
                 "invoice_post_text": {
                     "type": "string"
                 },
                 "invoice_pre_text": {
                     "type": "string"
                 },
+                "invoice_row_spacing": {
+                    "description": "Line/row spacing scale factor for the \"individuell\" design (see\nInvoiceTheme.RowSpacing / theme.h() in pdf_theme.go); 1.0 = unscaled.",
+                    "type": "number"
+                },
+                "invoice_show_monthly_breakdown": {
+                    "description": "Whether the \"individuell\" design's measurement table (top) and pricing\ntable (bottom) list every calendar month individually on multi-month\ninvoices, or collapse to the period total per Zählpunkt/direction.\nDefault true (unchanged current behavior). pdf_theme.go still forces\nmonthly rows regardless of this flag whenever the tariff price actually\nvaried across months (see monthlyEnergyPriceVaries/monthlyGenerationPriceVaries).",
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_fixgebuehr": {
+                    "description": "Whether each fee-type line item is shown even when its total is 0,00 € —\nindividually selectable per fee type, applies to both invoice designs.",
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_servicegebuehr_bezug": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_servicegebuehr_einspeisung": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_zaehlpunktsgebuehr": {
+                    "type": "boolean"
+                },
                 "is_demo": {
                     "description": "IsDemo marks this EEG as a demo — emails and EDA messages are suppressed",
                     "type": "boolean"
+                },
+                "kundenkonto_start": {
+                    "description": "KundenkontoStart is a per-EEG floor/suggestion for the freely-editable\nKundenkonto field on members — NOT a cross-EEG or org-wide sequence. An\norg with several EEGs that wants \"virtually continuous\" numbers across\nthem sets a different start per EEG manually.",
+                    "type": "integer"
                 },
                 "logo_path": {
                     "description": "Company logo path (stored as absolute filesystem path)",
                     "type": "string"
                 },
                 "meter_fee_eur": {
-                    "description": "fixed fee per consumer meter point per period",
+                    "description": "flat fixed fee per member per period (not per meter point, despite the name)",
+                    "type": "number"
+                },
+                "min_invoice_amount_eur": {
+                    "description": "MinInvoiceAmountEur: Mindestbetrag je Rechnung for the \"bisher offener Betrag\"\ncard in the member portal; 0 = off. Not part of the EEG repository scan —\nGetEEG/UpdateEEG fill it via EEGRepository.GetMinInvoiceAmountEur.",
                     "type": "number"
                 },
                 "name": {
@@ -6551,6 +8207,10 @@ const docTemplate = `{
                 "onboarding_contract_text": {
                     "description": "Onboarding contract text shown to applicants (may include {iban} and {datum} placeholders)",
                     "type": "string"
+                },
+                "onboarding_reminder_enabled": {
+                    "description": "OnboardingReminderEnabled gates both 72h onboarding reminders (eda_sent requests\nand abandoned email verifications). Default true.",
+                    "type": "boolean"
                 },
                 "organization_id": {
                     "type": "string"
@@ -6565,6 +8225,10 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "portal_show_community_stats": {
+                    "description": "Portal: whether to show EEG-wide community statistics (\"Übersicht Gemeinschaft\": total\ngeneration, Autarkiegrad, Eigenverbrauchsanteil, community consumption breakdown) in the\nmember portal. Distinct from PortalShowFullEnergy, which only affects a member's OWN\ntotals. Default false (opt-in) — see migration 117.",
+                    "type": "boolean"
+                },
                 "portal_show_full_energy": {
                     "description": "Portal: whether to show full energy data (total consumption/generation) in the member portal",
                     "type": "boolean"
@@ -6572,6 +8236,52 @@ const docTemplate = `{
                 "producer_price": {
                     "description": "producer feed-in price ct/kWh (net)",
                     "type": "number"
+                },
+                "referral_bonus_eur": {
+                    "description": "ReferralBonusEur (Migration 114) is the default flat referral-bonus credit an\nadmin grants a member for successfully referring a new member (Mitglieder\nwerben Mitglieder). Editable per grant, this is only the pre-filled default.",
+                    "type": "number"
+                },
+                "referral_enabled": {
+                    "description": "ReferralEnabled (Migration 124) switches the whole \"Mitglieder werben Mitglieder\" concept on/off per EEG.",
+                    "type": "boolean"
+                },
+                "referral_options": {
+                    "description": "ReferralOptions is the EEG-configurable list of \"how did you hear about us\" choices\nshown on the public onboarding form. \"Sonstiges\" is always additionally offered by\nthe frontend and is not part of this list.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "report_chart_color_ausgetauscht": {
+                    "description": "Report page chart colors (web reports page, /eegs/{id}/reports — see\nweb/components/energy-charts.tsx). Independent of the InvoiceChartColor*\nfields above, which only affect the PDF invoice chart. Each defaults (via\nthe migration 122 column default) to the chart's original hardcoded hex.",
+                    "type": "string"
+                },
+                "report_chart_color_billed_bezug": {
+                    "type": "string"
+                },
+                "report_chart_color_billed_einspeisung": {
+                    "type": "string"
+                },
+                "report_chart_color_einnahmen": {
+                    "type": "string"
+                },
+                "report_chart_color_einspeisung_eeg": {
+                    "type": "string"
+                },
+                "report_chart_color_gutschriften": {
+                    "type": "string"
+                },
+                "report_chart_color_member_bezug": {
+                    "type": "string"
+                },
+                "report_chart_color_member_einspeisung": {
+                    "type": "string"
+                },
+                "report_chart_color_restbedarf": {
+                    "type": "string"
+                },
+                "report_chart_color_resteinspeisung": {
+                    "type": "string"
                 },
                 "sepa_creditor_id": {
                     "description": "SEPA Gläubiger-ID for pain.008",
@@ -6581,14 +8291,18 @@ const docTemplate = `{
                     "description": "SepaPreNotificationDays is the minimum days between invoice date and SEPA collection.\nSEPA Rulebook mandates ≥14 days. Configurable per EEG. Default: 14.",
                     "type": "integer"
                 },
+                "servicegebuehr_bezug_ct_kwh": {
+                    "description": "Optional per-kWh service fee, separate from EnergyPrice/ProducerPrice, shown\nas its own invoice line. ServicegebuehrBezugCtKwh is charged on billed\nconsumption kWh and folded into the consumption (Bezug) net amount, so it\ncarries the same EEG-level VAT as the rest of the Bezug side.\nServicegebuehrEinspeisungCtKwh is charged on generation kWh but is ALSO\nfolded into the consumption net amount (not GenerationCredit) so it uses the\nsame EEG-level VAT instead of the member-specific generation VAT — the net\ncash effect (a higher amount owed / lower payout) is identical to deducting\nit from the feed-in credit directly. Both default to 0 (feature unused).",
+                    "type": "number"
+                },
+                "servicegebuehr_einspeisung_ct_kwh": {
+                    "type": "number"
+                },
                 "smtp_from": {
                     "type": "string"
                 },
                 "smtp_host": {
                     "description": "Per-EEG invoice SMTP credentials (Rechnungsversand via resend / own SMTP).",
-                    "type": "string"
-                },
-                "smtp_password": {
                     "type": "string"
                 },
                 "smtp_user": {
@@ -6608,6 +8322,10 @@ const docTemplate = `{
                 },
                 "vat_pct": {
                     "description": "VAT percentage (e.g. 20)",
+                    "type": "number"
+                },
+                "zaehlpunkts_gebuehr_eur": {
+                    "description": "fee per active meter point per member per period",
                     "type": "number"
                 }
             }
@@ -6643,6 +8361,20 @@ const docTemplate = `{
                 },
                 "valid_until": {
                     "description": "nil = open-ended",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.EffectiveTariff": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "schedule_id": {
+                    "type": "string"
+                },
+                "source": {
                     "type": "string"
                 }
             }
@@ -6771,6 +8503,10 @@ const docTemplate = `{
                     "description": "net amount before VAT",
                     "type": "number"
                 },
+                "paid_at": {
+                    "description": "Payment tracking",
+                    "type": "string"
+                },
                 "pdf_path": {
                     "type": "string"
                 },
@@ -6824,11 +8560,15 @@ const docTemplate = `{
                 "austritts_datum": {
                     "type": "string"
                 },
+                "bankname": {
+                    "description": "Bankname is the bank's name. Informational only.",
+                    "type": "string"
+                },
                 "beitritts_datum": {
                     "type": "string"
                 },
                 "business_role": {
-                    "description": "BusinessRole classifies the member for VAT purposes on credit notes.\nValid values: \"privat\", \"kleinunternehmer\", \"landwirt_pauschaliert\",\n\"unternehmen\", \"gemeinde_bga\", \"gemeinde_hoheitlich\"",
+                    "description": "BusinessRole classifies the member for VAT purposes on credit notes.\nValid values: \"privat\", \"kleinunternehmer\", \"verein\", \"landwirt_pauschaliert\",\n\"unternehmen\", \"gemeinde_bga\", \"gemeinde_hoheitlich\"",
                     "type": "string"
                 },
                 "created_at": {
@@ -6846,6 +8586,14 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "kontoinhaber": {
+                    "description": "Kontoinhaber is the account holder of IBAN when it differs from the member\n(e.g. partner, company). Empty = the member's own name (see AccountHolderName).",
+                    "type": "string"
+                },
+                "kundenkonto": {
+                    "description": "Kundenkonto is a freely editable customer account number (e.g. for the\nEEG operator's own external bookkeeping/CRM), independent of MitgliedsNr.\nEmpty = not yet assigned. Unique per EEG (members_eeg_kundenkonto_uidx),\nnever org-wide.",
+                    "type": "string"
+                },
                 "mitglieds_nr": {
                     "type": "string"
                 },
@@ -6859,6 +8607,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "plz": {
+                    "type": "string"
+                },
+                "referral_code": {
+                    "description": "ReferralCode (Migration 114) is a lazily-generated, unguessable token used to\nbuild this member's personal \"Mitglieder werben Mitglieder\" invite link. Empty\nuntil first requested via the member portal.",
+                    "type": "string"
+                },
+                "referred_by_member_id": {
+                    "description": "ReferredByMemberID is set when this member joined via another member's referral\nlink (resolved server-side from the onboarding request's referral code at\nsubmit time, carried over on conversion). Nil for organic joins.",
+                    "type": "string"
+                },
+                "sepa_mandate_quelle": {
+                    "description": "SepaMandateQuelle: \"\" = online signed (onboarding/portal/service API),\nSepaMandateQuelleManuell = date entered by an admin (paper mandate, migration).",
                     "type": "string"
                 },
                 "sepa_mandate_signed_at": {
@@ -6876,6 +8636,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "strasse": {
+                    "type": "string"
+                },
+                "tariff_schedule_id": {
+                    "description": "TariffScheduleID (Migration 121) is the EEG-wide tariff plan explicitly assigned to the\nmember; nil = the EEG's Standardtarif applies.",
+                    "type": "string"
+                },
+                "telefon": {
+                    "type": "string"
+                },
+                "titel": {
+                    "description": "Titel is an optional academic title / salutation suffix (e.g. \"DI (FH)\", \"Mag.\"). Informational.",
                     "type": "string"
                 },
                 "uid_nummer": {
@@ -6913,6 +8684,10 @@ const docTemplate = `{
                 "invoice_count": {
                     "type": "integer"
                 },
+                "l3_reading_count": {
+                    "description": "number of L3 (faulty) readings in the period; 0 in billed mode",
+                    "type": "integer"
+                },
                 "member_id": {
                     "type": "string"
                 },
@@ -6925,6 +8700,10 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "abgemeldet_am": {
+                    "type": "string"
+                },
+                "anlagenname": {
+                    "description": "Anlagenname is the member-given name of the Zählpunkt/plant (e.g. \"PV Dach Süd\"),\nprinted next to the Zählpunkt on invoices and in reports. Optional.",
                     "type": "string"
                 },
                 "consent_id": {
@@ -6956,10 +8735,24 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "ort": {
+                    "type": "string"
+                },
+                "plz": {
+                    "type": "string"
+                },
                 "registriert_seit": {
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                },
+                "strasse": {
+                    "description": "optional, informational Standort-Adresse",
+                    "type": "string"
+                },
+                "umspannwerk": {
+                    "description": "optional, informational Umspannwerk of the Zählpunkt",
                     "type": "string"
                 },
                 "verteilungsmodell": {
@@ -6970,6 +8763,42 @@ const docTemplate = `{
                 },
                 "zugeteilte_menge_pct": {
                     "type": "number"
+                }
+            }
+        },
+        "domain.MeterPointRegistrationPeriod": {
+            "type": "object",
+            "properties": {
+                "abgemeldet_am": {
+                    "type": "string"
+                },
+                "consent_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "eeg_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "registriert_seit": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "eda | manual | backfill",
+                    "type": "string"
+                },
+                "zaehlpunkt": {
+                    "type": "string"
                 }
             }
         },
@@ -6998,6 +8827,10 @@ const docTemplate = `{
         "domain.OnboardingMeterPoint": {
             "type": "object",
             "properties": {
+                "anlagenname": {
+                    "description": "optional name of the Zählpunkt/plant",
+                    "type": "string"
+                },
                 "direction": {
                     "description": "CONSUMPTION or GENERATION",
                     "type": "string"
@@ -7006,9 +8839,19 @@ const docTemplate = `{
                     "description": "PV | Windkraft | Wasserkraft | Biomasse | Sonstige — only for GENERATION",
                     "type": "string"
                 },
+                "ort": {
+                    "type": "string"
+                },
                 "participation_factor": {
                     "description": "0..100; 0 means default (100)",
                     "type": "number"
+                },
+                "plz": {
+                    "type": "string"
+                },
+                "strasse": {
+                    "description": "optional Standort-Adresse",
+                    "type": "string"
                 },
                 "zaehlpunkt": {
                     "type": "string"
@@ -7081,6 +8924,28 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "referral_code_entered": {
+                    "description": "ReferredByName/Code are display-only (filled by the admin handlers, not stored):\nthe referring member's name and their code, so the admin sees who recruited the applicant.",
+                    "type": "string"
+                },
+                "referral_source": {
+                    "description": "optional: how the applicant heard about the EEG",
+                    "type": "string"
+                },
+                "referral_source_note": {
+                    "description": "optional free text, only meaningful when ReferralSource == \"Sonstiges\"",
+                    "type": "string"
+                },
+                "referred_by_code": {
+                    "type": "string"
+                },
+                "referred_by_member_id": {
+                    "description": "ReferredByMemberID is resolved server-side from an optional referral code\nsubmitted with the application (never trusted/shown back to the applicant —\nsee handler.SubmitOnboarding). Nil when no valid code was given.",
+                    "type": "string"
+                },
+                "referred_by_name": {
+                    "type": "string"
+                },
                 "reminder_sent_at": {
                     "type": "string"
                 },
@@ -7098,6 +8963,38 @@ const docTemplate = `{
                 },
                 "use_vat": {
                     "type": "boolean"
+                }
+            }
+        },
+        "domain.SepaMandateHistoryEntry": {
+            "type": "object",
+            "properties": {
+                "archived_at": {
+                    "type": "string"
+                },
+                "eeg_id": {
+                    "type": "string"
+                },
+                "iban": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "member_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "signed_at": {
+                    "type": "string"
+                },
+                "signed_ip": {
+                    "type": "string"
+                },
+                "signed_text": {
+                    "type": "string"
                 }
             }
         },
@@ -7132,8 +9029,15 @@ const docTemplate = `{
         "domain.TariffSchedule": {
             "type": "object",
             "properties": {
+                "assigned_member_count": {
+                    "description": "AssignedMemberCount is the number of members explicitly assigned to this EEG-wide plan.",
+                    "type": "integer"
+                },
                 "created_at": {
                     "type": "string"
+                },
+                "discount_pct_override": {
+                    "type": "number"
                 },
                 "eeg_id": {
                     "type": "string"
@@ -7147,6 +9051,10 @@ const docTemplate = `{
                 "entry_count": {
                     "type": "integer"
                 },
+                "free_kwh_override": {
+                    "description": "Member-specific overrides (only meaningful when MemberID != nil). nil = use EEG default.",
+                    "type": "number"
+                },
                 "granularity": {
                     "description": "annual | monthly | daily | quarter_hour",
                     "type": "string"
@@ -7155,10 +9063,34 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_active": {
+                    "description": "IsActive on an EEG-wide plan means \"released/assignable\" (several may be active in parallel);\non an Individualtarif it means \"currently applied\" (at most one per member).",
                     "type": "boolean"
+                },
+                "is_default": {
+                    "description": "IsDefault marks the EEG-wide Standardtarif (exactly one per EEG, always active).",
+                    "type": "boolean"
+                },
+                "member_id": {
+                    "type": "string"
+                },
+                "meter_fee_eur_override": {
+                    "type": "number"
                 },
                 "name": {
                     "type": "string"
+                },
+                "participation_fee_eur_override": {
+                    "type": "number"
+                },
+                "servicegebuehr_bezug_ct_kwh_override": {
+                    "description": "nil = EEG default rate, 0 = member is exempt from this service fee, otherwise a custom rate.",
+                    "type": "number"
+                },
+                "servicegebuehr_einspeisung_ct_kwh_override": {
+                    "type": "number"
+                },
+                "zaehlpunkts_gebuehr_eur_override": {
+                    "type": "number"
                 }
             }
         },
@@ -7199,6 +9131,12 @@ const docTemplate = `{
                 },
                 "eeg": {
                     "$ref": "#/definitions/domain.EEG"
+                },
+                "included": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "invoices": {
                     "type": "array",
@@ -7241,9 +9179,51 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.OBISEntry": {
+            "type": "object",
+            "properties": {
+                "message_created_at": {
+                    "type": "string"
+                },
+                "message_id": {
+                    "type": "string"
+                },
+                "meter_code": {
+                    "type": "string"
+                },
+                "quality": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "number"
+                }
+            }
+        },
+        "handler.activeNetzbetreiberResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "unresolved": {
+                    "type": "boolean"
+                }
+            }
+        },
         "handler.anmeldungRequest": {
             "type": "object",
             "properties": {
+                "energy_direction": {
+                    "description": "CONSUMPTION or GENERATION",
+                    "type": "string"
+                },
+                "force": {
+                    "description": "skip the already-active-Anmeldung check (confirmed by the user)",
+                    "type": "boolean"
+                },
                 "participation_factor": {
                     "description": "0..100",
                     "type": "number"
@@ -7267,6 +9247,34 @@ const docTemplate = `{
                 "austritt_datum": {
                     "description": "YYYY-MM-DD, must be \u003e= tomorrow (Vienna time)",
                     "type": "string"
+                }
+            }
+        },
+        "handler.bulkKundenkontoRequest": {
+            "type": "object",
+            "properties": {
+                "member_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "handler.bulkTariffPlanRequest": {
+            "type": "object",
+            "properties": {
+                "all": {
+                    "type": "boolean"
+                },
+                "member_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tariff_schedule_id": {
+                    "$ref": "#/definitions/handler.optionalUUID"
                 }
             }
         },
@@ -7352,6 +9360,12 @@ const docTemplate = `{
                 "discount_pct": {
                     "type": "number"
                 },
+                "display_name": {
+                    "type": "string"
+                },
+                "eda_dis_model": {
+                    "type": "string"
+                },
                 "eda_imap_host": {
                     "description": "Per-EEG EDA credentials (IMAP + SMTP for MaKo)",
                     "type": "string"
@@ -7383,8 +9397,19 @@ const docTemplate = `{
                 "eda_transition_date": {
                     "type": "string"
                 },
+                "energy_imbalance_threshold_promille": {
+                    "description": "Energy imbalance warning tolerance (‰)",
+                    "type": "number"
+                },
                 "energy_price": {
                     "type": "number"
+                },
+                "extra_meters_enabled": {
+                    "description": "Zusatzzähler feature toggle — see domain.EEG for field meaning",
+                    "type": "boolean"
+                },
+                "fee_billing_mode": {
+                    "type": "string"
                 },
                 "free_kwh": {
                     "type": "number"
@@ -7399,6 +9424,9 @@ const docTemplate = `{
                 "gemeinschaft_id": {
                     "type": "string"
                 },
+                "gemeinschaft_typ": {
+                    "type": "string"
+                },
                 "generate_credit_notes": {
                     "type": "boolean"
                 },
@@ -7409,8 +9437,106 @@ const docTemplate = `{
                 "iban": {
                     "type": "string"
                 },
+                "invoice_accent_color": {
+                    "type": "string"
+                },
+                "invoice_always_show_zaehlpunkt": {
+                    "type": "boolean"
+                },
+                "invoice_chart_color_community_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_color_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_color_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_color_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_title": {
+                    "type": "string"
+                },
+                "invoice_chart_type": {
+                    "type": "string"
+                },
+                "invoice_compact_ku_amount": {
+                    "type": "boolean"
+                },
+                "invoice_design": {
+                    "description": "Invoice visual design (\"standard\" | \"individuell\") — see domain.EEG for field meaning",
+                    "type": "string"
+                },
+                "invoice_email_body": {
+                    "type": "string"
+                },
+                "invoice_email_subject": {
+                    "type": "string"
+                },
+                "invoice_energy_label_abnahme_energiegemeinschaft": {
+                    "type": "string"
+                },
+                "invoice_energy_label_community_verbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamtverbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_energy_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_bis": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_von": {
+                    "description": "Energy table labels + zero-fee display — see domain.EEG for field meaning",
+                    "type": "string"
+                },
+                "invoice_font_family": {
+                    "type": "string"
+                },
+                "invoice_font_size": {
+                    "type": "integer"
+                },
+                "invoice_footer_mode": {
+                    "type": "string"
+                },
                 "invoice_footer_text": {
                     "type": "string"
+                },
+                "invoice_logo_left": {
+                    "type": "boolean"
+                },
+                "invoice_logo_scale": {
+                    "type": "number"
                 },
                 "invoice_number_digits": {
                     "type": "integer"
@@ -7421,13 +9547,44 @@ const docTemplate = `{
                 "invoice_number_start": {
                     "type": "integer"
                 },
+                "invoice_payment_notice_mode": {
+                    "type": "string"
+                },
+                "invoice_payment_notice_text": {
+                    "type": "string"
+                },
                 "invoice_post_text": {
                     "type": "string"
                 },
                 "invoice_pre_text": {
                     "type": "string"
                 },
+                "invoice_row_spacing": {
+                    "type": "number"
+                },
+                "invoice_show_monthly_breakdown": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_fixgebuehr": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_servicegebuehr_bezug": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_servicegebuehr_einspeisung": {
+                    "type": "boolean"
+                },
+                "invoice_show_zero_fee_zaehlpunktsgebuehr": {
+                    "type": "boolean"
+                },
+                "kundenkonto_start": {
+                    "type": "integer"
+                },
                 "meter_fee_eur": {
+                    "type": "number"
+                },
+                "min_invoice_amount_eur": {
+                    "description": "Mindestbetrag je Rechnung (portal open-balance card); nil = keep the stored value",
                     "type": "number"
                 },
                 "name": {
@@ -7440,6 +9597,10 @@ const docTemplate = `{
                     "description": "Onboarding",
                     "type": "string"
                 },
+                "onboarding_reminder_enabled": {
+                    "description": "Onboarding reminders (72h follow-ups); nil = keep the stored value",
+                    "type": "boolean"
+                },
                 "ort": {
                     "type": "string"
                 },
@@ -7449,6 +9610,9 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "portal_show_community_stats": {
+                    "type": "boolean"
+                },
                 "portal_show_full_energy": {
                     "description": "Member portal",
                     "type": "boolean"
@@ -7456,8 +9620,51 @@ const docTemplate = `{
                 "producer_price": {
                     "type": "number"
                 },
+                "referral_options": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "report_chart_color_ausgetauscht": {
+                    "description": "Web reports page chart colors — see domain.EEG for field meaning",
+                    "type": "string"
+                },
+                "report_chart_color_billed_bezug": {
+                    "type": "string"
+                },
+                "report_chart_color_billed_einspeisung": {
+                    "type": "string"
+                },
+                "report_chart_color_einnahmen": {
+                    "type": "string"
+                },
+                "report_chart_color_einspeisung_eeg": {
+                    "type": "string"
+                },
+                "report_chart_color_gutschriften": {
+                    "type": "string"
+                },
+                "report_chart_color_member_bezug": {
+                    "type": "string"
+                },
+                "report_chart_color_member_einspeisung": {
+                    "type": "string"
+                },
+                "report_chart_color_restbedarf": {
+                    "type": "string"
+                },
+                "report_chart_color_resteinspeisung": {
+                    "type": "string"
+                },
                 "sepa_creditor_id": {
                     "type": "string"
+                },
+                "servicegebuehr_bezug_ct_kwh": {
+                    "type": "number"
+                },
+                "servicegebuehr_einspeisung_ct_kwh": {
+                    "type": "number"
                 },
                 "smtp_from": {
                     "type": "string"
@@ -7484,6 +9691,182 @@ const docTemplate = `{
                 },
                 "vat_pct": {
                     "type": "number"
+                },
+                "zaehlpunkts_gebuehr_eur": {
+                    "type": "number"
+                }
+            }
+        },
+        "handler.fehlendeDatenPreviewItem": {
+            "type": "object",
+            "properties": {
+                "abgemeldet_am": {
+                    "type": "string"
+                },
+                "in_flight": {
+                    "type": "boolean"
+                },
+                "member_name": {
+                    "type": "string"
+                },
+                "missing_ranges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.CategorizedRange"
+                    }
+                },
+                "period_id": {
+                    "type": "string"
+                },
+                "registriert_seit": {
+                    "type": "string"
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.fehlendeDatenPreviewResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.fehlendeDatenPreviewItem"
+                    }
+                },
+                "total_ranges": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.loadPeakDay": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "kw": {
+                    "description": "Kw: 96 Werte je Wiener Uhrzeit (Index = Stunde×4 + Minute/15), null = kein\nMesswert. Am Tag der Zeitumstellung im Herbst teilen sich die beiden\nViertelstunden zwischen 2 und 3 Uhr einen Platz — es zählt der höhere Wert.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "handler.loadPeakDetailResponse": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.loadPeakDay"
+                    }
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "min_kw": {
+                    "type": "number"
+                },
+                "month": {
+                    "type": "string"
+                },
+                "threshold_kw": {
+                    "type": "number"
+                },
+                "top": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.loadPeakSlot"
+                    }
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.loadPeakMeterPoint": {
+            "type": "object",
+            "properties": {
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "months": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.loadPeakMonth"
+                    }
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.loadPeakMonth": {
+            "type": "object",
+            "properties": {
+                "complete": {
+                    "description": "Complete: vergangener Monat mit mindestens 90 % der Viertelstunden.",
+                    "type": "boolean"
+                },
+                "current": {
+                    "description": "Current: der laufende Monat, Werte also „bisher\".",
+                    "type": "boolean"
+                },
+                "days_over_threshold": {
+                    "type": "integer"
+                },
+                "expected_slots": {
+                    "type": "integer"
+                },
+                "month": {
+                    "description": "YYYY-MM",
+                    "type": "string"
+                },
+                "peak_at": {
+                    "description": "PeakAt ist der Beginn der höchsten Viertelstunde (RFC 3339, UTC).",
+                    "type": "string"
+                },
+                "peak_kw": {
+                    "description": "PeakKw fehlt, wenn es in diesem Monat keine Messwerte gibt.",
+                    "type": "number"
+                },
+                "qh_over_threshold": {
+                    "type": "integer"
+                },
+                "slots": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.loadPeakSlot": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "kw": {
+                    "type": "number"
+                }
+            }
+        },
+        "handler.loadPeaksResponse": {
+            "type": "object",
+            "properties": {
+                "meter_points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.loadPeakMeterPoint"
+                    }
+                },
+                "min_kw": {
+                    "type": "number"
+                },
+                "threshold_kw": {
+                    "type": "number"
                 }
             }
         },
@@ -7491,6 +9874,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "austritts_datum": {
+                    "type": "string"
+                },
+                "bankname": {
                     "type": "string"
                 },
                 "beitritts_datum": {
@@ -7505,6 +9891,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "iban": {
+                    "type": "string"
+                },
+                "kontoinhaber": {
+                    "description": "empty = member's own name is the account holder",
+                    "type": "string"
+                },
+                "kundenkonto": {
+                    "description": "Kundenkonto: freely editable customer account number, independent of\nMitgliedsNr. Empty = not (yet) assigned. Unique per EEG.",
                     "type": "string"
                 },
                 "mitglieds_nr": {
@@ -7522,11 +9916,30 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "sepa_mandat_datum": {
+                    "description": "SepaMandatDatum: signature date of the SEPA mandate entered by an admin\n(YYYY-MM-DD, e.g. paper mandate or taken over from a previous system).\nOmitted or unchanged = keep the stored mandate; \"\" = remove the date.",
+                    "type": "string"
+                },
                 "status": {
                     "description": "Status: ACTIVE | REGISTERED | NEW | INACTIVE",
                     "type": "string"
                 },
                 "strasse": {
+                    "type": "string"
+                },
+                "tariff_schedule_id": {
+                    "description": "TariffScheduleID: EEG-wide tariff plan assigned to the member. Omitted = unchanged\n(Update) / Standardtarif (Create); null or \"\" = back to the Standardtarif.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handler.optionalUUID"
+                        }
+                    ]
+                },
+                "telefon": {
+                    "type": "string"
+                },
+                "titel": {
+                    "description": "Optional informational fields. Pointers: omitted = unchanged on update, \"\" = clear.",
                     "type": "string"
                 },
                 "uid_nummer": {
@@ -7548,6 +9961,9 @@ const docTemplate = `{
                 "austritts_datum": {
                     "type": "string"
                 },
+                "bankname": {
+                    "type": "string"
+                },
                 "beitritts_datum": {
                     "type": "string"
                 },
@@ -7557,13 +9973,26 @@ const docTemplate = `{
                 "eeg_id": {
                     "type": "string"
                 },
+                "effective_tariff": {
+                    "$ref": "#/definitions/domain.EffectiveTariff"
+                },
                 "email": {
                     "type": "string"
+                },
+                "extra_meters_count": {
+                    "description": "ExtraMetersCount is the number of Zusatzzähler (manually-read submeters, any\nstatus) the member has — used by the members overview to show a clickable\nindicator without a per-member follow-up request.",
+                    "type": "integer"
                 },
                 "iban": {
                     "type": "string"
                 },
                 "id": {
+                    "type": "string"
+                },
+                "kontoinhaber": {
+                    "type": "string"
+                },
+                "kundenkonto": {
                     "type": "string"
                 },
                 "meter_points": {
@@ -7590,10 +10019,30 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "referral_code": {
+                    "type": "string"
+                },
+                "sepa_mandate_quelle": {
+                    "type": "string"
+                },
+                "sepa_mandate_signed_at": {
+                    "description": "SEPA mandate signature date (nil = none stored; PDF/pain.008 then use created_at)\nand its origin: \"\" = online, \"manuell\" = entered by an admin.",
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
                 "strasse": {
+                    "type": "string"
+                },
+                "tariff_schedule_id": {
+                    "description": "TariffScheduleID is the explicitly assigned EEG-wide plan (nil = Standardtarif);\nEffectiveTariff is the plan that is valid right now (Individualtarif \u003e assigned \u003e default).",
+                    "type": "string"
+                },
+                "telefon": {
+                    "type": "string"
+                },
+                "titel": {
                     "type": "string"
                 },
                 "uid_nummer": {
@@ -7607,9 +10056,94 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.meterPointHistoryResponse": {
+            "type": "object",
+            "properties": {
+                "periods": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MeterPointRegistrationPeriod"
+                    }
+                },
+                "processes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.EDAProcess"
+                    }
+                }
+            }
+        },
+        "handler.meterPointReadingRow": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "obis": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.OBISEntry"
+                    }
+                },
+                "quality": {
+                    "description": "L0 (total), L1 (measured), L2 (substitute), L3 (faulty — excluded from billing)",
+                    "type": "string"
+                },
+                "source": {
+                    "description": "\"xlsx\" or \"eda\"",
+                    "type": "string"
+                },
+                "ts": {
+                    "type": "string"
+                },
+                "wh_community": {
+                    "type": "number"
+                },
+                "wh_self": {
+                    "type": "number"
+                },
+                "wh_total": {
+                    "type": "number"
+                }
+            }
+        },
+        "handler.meterPointReadingsResponse": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "readings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.meterPointReadingRow"
+                    }
+                },
+                "total_count": {
+                    "type": "integer"
+                }
+            }
+        },
         "handler.meterPointRequest": {
             "type": "object",
             "properties": {
+                "abgemeldet_am": {
+                    "description": "manually settable for non-EDA EEGs; \"\" = keep existing, \"clear\" = set to NULL",
+                    "type": "string"
+                },
+                "anlagenname": {
+                    "description": "optional name of the Zählpunkt; nil = unchanged, \"\" = clear",
+                    "type": "string"
+                },
                 "energierichtung": {
                     "type": "string"
                 },
@@ -7620,10 +10154,24 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "ort": {
+                    "type": "string"
+                },
+                "plz": {
+                    "type": "string"
+                },
                 "registriert_seit": {
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                },
+                "strasse": {
+                    "description": "optional Standort-Adresse; nil = unchanged on update, \"\" = clear",
+                    "type": "string"
+                },
+                "umspannwerk": {
+                    "description": "optional; nil = unchanged on update, \"\" = clear",
                     "type": "string"
                 },
                 "verteilungsmodell": {
@@ -7647,11 +10195,18 @@ const docTemplate = `{
                     "description": "latest CM_REV_SP status",
                     "type": "string"
                 },
+                "anlagenname": {
+                    "type": "string"
+                },
                 "anmeldung_status": {
                     "description": "latest EC_REQ_ONL status",
                     "type": "string"
                 },
                 "direction": {
+                    "type": "string"
+                },
+                "factor_valid_from": {
+                    "description": "valid_from of the EDA process that set the factor",
                     "type": "string"
                 },
                 "generation_type": {
@@ -7663,11 +10218,40 @@ const docTemplate = `{
                 "meter_id": {
                     "type": "string"
                 },
+                "ort": {
+                    "type": "string"
+                },
                 "participation_factor": {
                     "type": "number"
                 },
+                "plz": {
+                    "type": "string"
+                },
                 "registriert_seit": {
                     "type": "string"
+                },
+                "strasse": {
+                    "type": "string"
+                },
+                "umspannwerk": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.netzbetreiberPrefixesResponse": {
+            "type": "object",
+            "properties": {
+                "known_prefixes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "overrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -7718,6 +10302,18 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "referral_code": {
+                    "description": "ReferralCode is an opaque per-member \"Mitglieder werben Mitglieder\" code,\ncarried through from an ?ref= link on the onboarding page. Resolved\nserver-side, scoped to this EEG; an unknown/invalid code is silently\nignored (never surfaced as an error — see SubmitOnboarding).",
+                    "type": "string"
+                },
+                "referral_source": {
+                    "description": "optional: how the applicant heard about the EEG",
+                    "type": "string"
+                },
+                "referral_source_note": {
+                    "description": "optional free text, only meaningful when ReferralSource == \"Sonstiges\"",
+                    "type": "string"
+                },
                 "strasse": {
                     "type": "string"
                 },
@@ -7726,6 +10322,69 @@ const docTemplate = `{
                 },
                 "use_vat": {
                     "type": "boolean"
+                }
+            }
+        },
+        "handler.openBalanceResponse": {
+            "type": "object",
+            "properties": {
+                "amount_eur": {
+                    "description": "AmountEur ist der Bruttosaldo: positiv = das Mitglied zahlt, negativ = Guthaben.",
+                    "type": "number"
+                },
+                "consumption_kwh": {
+                    "type": "number"
+                },
+                "enabled": {
+                    "description": "Enabled ist false, wenn die EEG keinen Mindestbetrag gesetzt hat — das Portal\nzeigt dann nichts an.",
+                    "type": "boolean"
+                },
+                "exit_date": {
+                    "description": "Austritt. Nach dem Austritt wird sofort schlussabgerechnet,\nunabhängig vom Mindestbetrag.\nExitDate ist das Austrittsdatum (YYYY-MM-DD), leer ohne Austritt.",
+                    "type": "string"
+                },
+                "final_settlement": {
+                    "description": "FinalSettlement: Austritt eingetragen oder Mitglied inaktiv — der offene Betrag\nkommt mit der Schlussabrechnung, die Schwelle spielt keine Rolle mehr.",
+                    "type": "boolean"
+                },
+                "fully_settled": {
+                    "description": "FullySettled: FinalSettlement und nichts mehr offen — abgerechnet bis zum\nAustrittsdatum (bzw. inaktiv ohne Datum, dann wird ohnehin nicht mehr abgerechnet).",
+                    "type": "boolean"
+                },
+                "generation_kwh": {
+                    "type": "number"
+                },
+                "has_data": {
+                    "description": "HasData ist false, solange seit der letzten Rechnung keine abrechenbaren\nMesswerte (L0–L2) eingetroffen sind.",
+                    "type": "boolean"
+                },
+                "last_invoice_end": {
+                    "description": "LastInvoiceEnd ist das Ende des zuletzt abgerechneten Zeitraums, leer ohne Rechnung.",
+                    "type": "string"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "description": "Zeitraum in Wiener Kalendertagen (YYYY-MM-DD). PeriodEnd ist der Datenstand.",
+                    "type": "string"
+                },
+                "threshold_eur": {
+                    "type": "number"
+                },
+                "threshold_reached": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handler.optionalUUID": {
+            "type": "object",
+            "properties": {
+                "set": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "string"
                 }
             }
         },
@@ -7739,7 +10398,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "participation_factor": {
-                    "description": "0.0001–100",
+                    "description": "1–100",
                     "type": "number"
                 },
                 "share_type": {
@@ -7752,6 +10411,267 @@ const docTemplate = `{
                 "valid_until": {
                     "description": "YYYY-MM-DD or empty",
                     "type": "string"
+                }
+            }
+        },
+        "handler.podListApplyRequest": {
+            "type": "object",
+            "properties": {
+                "meter_point_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "handler.podListApplyResultItem": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handler.podListFieldDiff": {
+            "type": "object",
+            "properties": {
+                "applicable": {
+                    "description": "true = applied by POST .../apply; false = informational, manual review only",
+                    "type": "boolean"
+                },
+                "field": {
+                    "description": "participation_factor | energy_direction | consent_id | generation_type | registriert_seit | abgemeldet_am",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "display text, e.g. \"Teilnahmefaktor\"",
+                    "type": "string"
+                },
+                "nb_value": {
+                    "type": "string"
+                },
+                "our_value": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.podListNBFreshness": {
+            "type": "object",
+            "properties": {
+                "last_received_at": {
+                    "type": "string"
+                },
+                "netzbetreiber_id": {
+                    "type": "string"
+                },
+                "netzbetreiber_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.podListNoNBData": {
+            "type": "object",
+            "properties": {
+                "member_name": {
+                    "type": "string"
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.podListReconcileResponse": {
+            "type": "object",
+            "properties": {
+                "has_any_data": {
+                    "description": "false = no SENDEN_ECP message stored yet for this EEG",
+                    "type": "boolean"
+                },
+                "mismatches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.podListReconcileRow"
+                    }
+                },
+                "no_nb_data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.podListNoNBData"
+                    }
+                },
+                "podlist_freshness": {
+                    "description": "PodlistFreshness lists every Netzbetreiber currently serving an active meter point of\nthis EEG with its own last-received timestamp — one entry for EEG/GEA (single NB), one\nper distinct NB for a BEG. Lets the admin see when ANY of them is stale or has never\nanswered, which a single overall timestamp would hide.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.podListNBFreshness"
+                    }
+                },
+                "unknown_zaehlpunkte": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.podListUnknownZP"
+                    }
+                }
+            }
+        },
+        "handler.podListReconcileRow": {
+            "type": "object",
+            "properties": {
+                "diffs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.podListFieldDiff"
+                    }
+                },
+                "effective_from": {
+                    "description": "YYYY-MM-DD, the NB's own effective date for this entry",
+                    "type": "string"
+                },
+                "member_name": {
+                    "type": "string"
+                },
+                "meter_point_id": {
+                    "type": "string"
+                },
+                "source_message_id": {
+                    "type": "string"
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.podListUnknownZP": {
+            "type": "object",
+            "properties": {
+                "reported_factor": {
+                    "type": "number"
+                },
+                "source_message_id": {
+                    "type": "string"
+                },
+                "zaehlpunkt": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.previewDesignRequest": {
+            "type": "object",
+            "properties": {
+                "invoice_accent_color": {
+                    "type": "string"
+                },
+                "invoice_always_show_zaehlpunkt": {
+                    "type": "boolean"
+                },
+                "invoice_chart_color_community_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_color_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_color_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_color_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community_bezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_community_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_einspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_chart_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_chart_title": {
+                    "type": "string"
+                },
+                "invoice_chart_type": {
+                    "type": "string"
+                },
+                "invoice_compact_ku_amount": {
+                    "type": "boolean"
+                },
+                "invoice_design": {
+                    "type": "string"
+                },
+                "invoice_energy_label_abnahme_energiegemeinschaft": {
+                    "type": "string"
+                },
+                "invoice_energy_label_community_verbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_energy_label_gesamtverbrauch": {
+                    "type": "string"
+                },
+                "invoice_energy_label_netzbezug": {
+                    "type": "string"
+                },
+                "invoice_energy_label_resteinspeisung": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_bis": {
+                    "type": "string"
+                },
+                "invoice_energy_label_zeitraum_von": {
+                    "type": "string"
+                },
+                "invoice_font_family": {
+                    "type": "string"
+                },
+                "invoice_font_size": {
+                    "type": "integer"
+                },
+                "invoice_footer_mode": {
+                    "type": "string"
+                },
+                "invoice_footer_text": {
+                    "type": "string"
+                },
+                "invoice_logo_left": {
+                    "type": "boolean"
+                },
+                "invoice_logo_scale": {
+                    "type": "number"
+                },
+                "invoice_post_text": {
+                    "type": "string"
+                },
+                "invoice_pre_text": {
+                    "type": "string"
+                },
+                "invoice_row_spacing": {
+                    "type": "number"
+                },
+                "invoice_show_monthly_breakdown": {
+                    "type": "boolean"
                 }
             }
         },
@@ -7778,20 +10698,40 @@ const docTemplate = `{
                 "billing_period": {
                     "type": "string"
                 },
+                "display_name": {
+                    "type": "string"
+                },
                 "documents": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/handler.publicDocumentItem"
                     }
                 },
+                "eda_netzbetreiber_id": {
+                    "type": "string"
+                },
+                "gemeinschaft_typ": {
+                    "description": "GemeinschaftTyp and EdaNetzbetreiberID let the onboarding form validate a\nZählpunkt's Netzbetreiber client-side (see netzbetreiber.ValidateZaehlpunkt)\n— neither value is sensitive (the Netzbetreiber ID is a public EC-Nummer).",
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
                 "name": {
+                    "description": "Name is the legal name — required for the join declaration / SEPA mandate\ntext. DisplayName is the alias (falls back to Name) for everything else,\ne.g. the page heading.",
                     "type": "string"
                 },
                 "onboarding_contract_text": {
                     "type": "string"
+                },
+                "referral_enabled": {
+                    "type": "boolean"
+                },
+                "referral_options": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -7814,7 +10754,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "ec_dis_model": {
-                    "description": "S or D (default \"S\")",
+                    "description": "deprecated/ignored — the EEG-wide eda_dis_model setting is used",
                     "type": "string"
                 },
                 "ec_share": {
@@ -7896,6 +10836,12 @@ const docTemplate = `{
                 "plz": {
                     "type": "string"
                 },
+                "referral_source": {
+                    "type": "string"
+                },
+                "referral_source_note": {
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -7963,10 +10909,41 @@ const docTemplate = `{
                 }
             }
         },
+        "repository.CategorizedRange": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "$ref": "#/definitions/repository.GapCategory"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                }
+            }
+        },
+        "repository.GapCategory": {
+            "type": "string",
+            "enum": [
+                "no_data",
+                "l3_only",
+                "partial"
+            ],
+            "x-enum-varnames": [
+                "GapNoData",
+                "GapL3Only",
+                "GapPartial"
+            ]
+        },
         "repository.MeterPointGap": {
             "type": "object",
             "properties": {
                 "abgemeldet_am": {
+                    "type": "string"
+                },
+                "anlagenname": {
+                    "description": "Anlagenname is the member-given name of the Zählpunkt/plant (e.g. \"PV Dach Süd\"),\nprinted next to the Zählpunkt on invoices and in reports. Optional.",
                     "type": "string"
                 },
                 "consent_id": {
@@ -8005,10 +10982,24 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "ort": {
+                    "type": "string"
+                },
+                "plz": {
+                    "type": "string"
+                },
                 "registriert_seit": {
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                },
+                "strasse": {
+                    "description": "optional, informational Standort-Adresse",
+                    "type": "string"
+                },
+                "umspannwerk": {
+                    "description": "optional, informational Umspannwerk of the Zählpunkt",
                     "type": "string"
                 },
                 "verteilungsmodell": {

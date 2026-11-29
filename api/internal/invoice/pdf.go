@@ -42,8 +42,86 @@ type MonthlyKwh struct {
 
 // MeterPointKwh carries a meter point ID and its billed energy for the invoice period.
 type MeterPointKwh struct {
-	Zaehlpunkt string
-	Kwh        float64
+	Zaehlpunkt  string
+	Anlagenname string // optional, printed next to the Zählpunkt
+	Kwh         float64
+}
+
+// wrapText splits s into lines that fit into maxW (mm) in the current font.
+// Nothing is cut off: a long Anlagenname simply takes more lines.
+func wrapText(pdf *fpdf.Fpdf, s string, maxW float64) []string {
+	if maxW <= 0 || pdf.GetStringWidth(s) <= maxW {
+		return []string{s}
+	}
+	var lines []string
+	for _, b := range pdf.SplitText(s, maxW) {
+		if b = strings.TrimSpace(b); b != "" {
+			lines = append(lines, b)
+		}
+	}
+	if len(lines) == 0 {
+		return []string{s}
+	}
+	return lines
+}
+
+// mpLinesHeight is the height drawMpLines will need for mps. It is measured in the
+// current font, which is at least as large as the sub-row font, so the estimate
+// errs on the high side (safe for keep-together page-break checks).
+func mpLinesHeight(pdf *fpdf.Fpdf, mps []MeterPointKwh, colDesc, colKwh, colPrice, subH float64) float64 {
+	if len(mps) == 1 {
+		return subH * float64(len(wrapText(pdf, "ZP: "+domain.ZaehlpunktLabel(mps[0].Zaehlpunkt, mps[0].Anlagenname), colDesc+colKwh+colPrice-2)))
+	}
+	var h float64
+	for _, mp := range mps {
+		h += subH * float64(len(wrapText(pdf, domain.ZaehlpunktLabel(mp.Zaehlpunkt, mp.Anlagenname), colDesc-4)))
+	}
+	return h
+}
+
+// drawMpLines renders the Zählpunkt sub-row(s) below an invoice line (font and
+// colour are set by the caller). Each Zählpunkt label (domain.ZaehlpunktLabel)
+// wraps onto as many lines as it needs within its column; the row grows instead
+// of the text being cut.
+func drawMpLines(pdf *fpdf.Fpdf, mps []MeterPointKwh, colDesc, colKwh, colPrice, subH float64) {
+	lMargin, _, _, _ := pdf.GetMargins()
+	if len(mps) == 1 {
+		w := colDesc + colKwh + colPrice
+		lines := wrapText(pdf, "ZP: "+domain.ZaehlpunktLabel(mps[0].Zaehlpunkt, mps[0].Anlagenname), w-2)
+		for i, l := range lines {
+			lb, rb := "L", "R"
+			if i == len(lines)-1 {
+				lb, rb = "LB", "RB"
+			}
+			pdf.CellFormat(w, subH, l, lb, 0, "L", false, 0, "")
+			pdf.CellFormat(0, subH, "", rb, 1, "", false, 0, "")
+		}
+		return
+	}
+	for i, mp := range mps {
+		isLast := i == len(mps)-1
+		lBorder, bBorder, rBorder := "L", "", "R"
+		if isLast {
+			lBorder, bBorder, rBorder = "LB", "B", "RB"
+		}
+		lines := wrapText(pdf, domain.ZaehlpunktLabel(mp.Zaehlpunkt, mp.Anlagenname), colDesc-4)
+		rowH := subH * float64(len(lines))
+		if pdf.GetY()+rowH > pageBreakTrigger(pdf) {
+			// Break before the row, so the label lines land next to their frame.
+			pdf.AddPage()
+		}
+		_, y0 := pdf.GetXY()
+		// Frame and kWh first (kWh vertically centred), then the label lines on top.
+		pdf.CellFormat(colDesc, rowH, "", lBorder, 0, "L", false, 0, "")
+		pdf.CellFormat(colKwh, rowH, formatKwh(mp.Kwh), bBorder, 0, "R", false, 0, "")
+		pdf.CellFormat(colPrice, rowH, "", bBorder, 0, "", false, 0, "")
+		pdf.CellFormat(0, rowH, "", rBorder, 1, "", false, 0, "")
+		for j, l := range lines {
+			pdf.SetXY(lMargin, y0+float64(j)*subH)
+			pdf.CellFormat(colDesc, subH, "  "+l, "", 0, "L", false, 0, "")
+		}
+		pdf.SetXY(lMargin, y0+rowH)
+	}
 }
 
 // ExtraMeterLine is one manually-read Zusatzzähler (submeter) billed on the invoice —
@@ -354,22 +432,7 @@ func drawMpSubRow(pdf *fpdf.Fpdf, mps []MeterPointKwh) {
 	}
 	pdf.SetFont("DejaVu", "", 7.5)
 	pdf.SetTextColor(120, 120, 120)
-	if len(mps) == 1 {
-		pdf.CellFormat(colDesc+colKwh+colPrice, subH, "ZP: "+mps[0].Zaehlpunkt, "LB", 0, "L", false, 0, "")
-		pdf.CellFormat(0, subH, "", "RB", 1, "", false, 0, "")
-	} else {
-		for i, mp := range mps {
-			isLast := i == len(mps)-1
-			lBorder, bBorder, rBorder := "L", "", "R"
-			if isLast {
-				lBorder, bBorder, rBorder = "LB", "B", "RB"
-			}
-			pdf.CellFormat(colDesc, subH, "  "+mp.Zaehlpunkt, lBorder, 0, "L", false, 0, "")
-			pdf.CellFormat(colKwh, subH, formatKwh(mp.Kwh), bBorder, 0, "R", false, 0, "")
-			pdf.CellFormat(colPrice, subH, "", bBorder, 0, "", false, 0, "")
-			pdf.CellFormat(0, subH, "", rBorder, 1, "", false, 0, "")
-		}
-	}
+	drawMpLines(pdf, mps, colDesc, colKwh, colPrice, subH)
 	pdf.SetFont("DejaVu", "", 10)
 	pdf.SetTextColor(0, 0, 0)
 }

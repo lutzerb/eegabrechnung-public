@@ -289,8 +289,16 @@ type memberWithMeterPoints struct {
 	Name           string            `json:"name"`
 	Name1          string            `json:"name1"`
 	Name2          string            `json:"name2"`
+	Titel          string            `json:"titel"`
 	Email          string            `json:"email"`
+	Telefon        string            `json:"telefon"`
 	IBAN           string            `json:"iban"`
+	Kontoinhaber   string            `json:"kontoinhaber"`
+	Bankname       string            `json:"bankname"`
+	// SEPA mandate signature date (nil = none stored; PDF/pain.008 then use created_at)
+	// and its origin: "" = online, "manuell" = entered by an admin.
+	SepaMandateSignedAt *time.Time `json:"sepa_mandate_signed_at,omitempty"`
+	SepaMandateQuelle   string     `json:"sepa_mandate_quelle"`
 	Strasse        string            `json:"strasse"`
 	Plz            string            `json:"plz"`
 	Ort            string            `json:"ort"`
@@ -326,6 +334,8 @@ type meterPointShort struct {
 	Strasse             string     `json:"strasse"`
 	Plz                 string     `json:"plz"`
 	Ort                 string     `json:"ort"`
+	Umspannwerk         string     `json:"umspannwerk"`
+	Anlagenname         string     `json:"anlagenname"`
 }
 
 // currentFactor resolves a meter point's current Teilnahmefaktor using the same
@@ -367,6 +377,8 @@ func toMemberWithMPs(m domain.Member, mps []domain.MeterPoint, factors map[uuid.
 			Strasse:             mp.Strasse,
 			Plz:                 mp.Plz,
 			Ort:                 mp.Ort,
+			Umspannwerk:         mp.Umspannwerk,
+			Anlagenname:         mp.Anlagenname,
 		})
 	}
 	return memberWithMeterPoints{
@@ -378,8 +390,15 @@ func toMemberWithMPs(m domain.Member, mps []domain.MeterPoint, factors map[uuid.
 		Name:           name,
 		Name1:          m.Name1,
 		Name2:          m.Name2,
+		Titel:          m.Titel,
 		Email:          m.Email,
+		Telefon:        m.Telefon,
 		IBAN:           m.IBAN,
+		Kontoinhaber:   m.Kontoinhaber,
+		Bankname:       m.Bankname,
+
+		SepaMandateSignedAt: m.SepaMandateSignedAt,
+		SepaMandateQuelle:   m.SepaMandateQuelle,
 		Strasse:        m.Strasse,
 		Plz:            m.Plz,
 		Ort:            m.Ort,
@@ -1416,6 +1435,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 	headers1 := []string{
 		"Mitglieds-Nr", "Name1", "Name2", "E-Mail", "IBAN", "Geschäftsrolle",
 		"Straße", "PLZ", "Ort", "UID-Nr", "Status",
+		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom",
 	}
 	for i, h := range headers1 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
@@ -1426,6 +1446,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 		vals := []any{
 			m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN, m.BusinessRole,
 			m.Strasse, m.Plz, m.Ort, m.UidNummer, m.Status,
+			m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname, mandateDateString(m.SepaMandateSignedAt),
 		}
 		for col, v := range vals {
 			cell, _ := excelize.CoordinatesToCellName(col+1, r)
@@ -1439,7 +1460,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 	headers2 := []string{
 		"Mitglieds-Nr", "Zählpunkt", "Energierichtung", "Verteilungsmodell",
 		"Zuteilung %", "Status", "Registriert seit",
-		"Zählpunkt-Straße", "Zählpunkt-PLZ", "Zählpunkt-Ort",
+		"Zählpunkt-Straße", "Zählpunkt-PLZ", "Zählpunkt-Ort", "Umspannwerk", "Anlagenname",
 	}
 	for i, h := range headers2 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
@@ -1461,7 +1482,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 		vals := []any{
 			m.MitgliedsNr, mp.Zaehlpunkt, mp.Energierichtung, mp.Verteilungsmodell,
 			mp.ZugeteilteMenugePct, mp.Status, since,
-			mp.Strasse, mp.Plz, mp.Ort,
+			mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 		}
 		for col, v := range vals {
 			cell, _ := excelize.CoordinatesToCellName(col+1, rowNum)

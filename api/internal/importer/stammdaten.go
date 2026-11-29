@@ -37,12 +37,13 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 //
 //	Mitglieds-Nr(0) Name1(1) Name2(2) E-Mail(3) IBAN(4) Geschäftsrolle(5)
 //	Straße(6) PLZ(7) Ort(8) UID-Nr(9) Status(10)
+//	Titel(11) Telefon(12) Kontoinhaber(13) Bankname(14) SEPA-Mandat vom(15)  [optional, may be absent in older files]
 //
 // Sheet "Zählpunkte" columns (row 0 = headers, data from row 1):
 //
 //	Mitglieds-Nr(0) Zählpunkt(1) Energierichtung(2) Verteilungsmodell(3)
 //	Zuteilung %(4) Status(5) Registriert seit(6)
-//	Zählpunkt-Straße(7) Zählpunkt-PLZ(8) Zählpunkt-Ort(9)  [optional, may be absent in older files]
+//	Zählpunkt-Straße(7) Zählpunkt-PLZ(8) Zählpunkt-Ort(9) Umspannwerk(10) Anlagenname(11)  [optional, may be absent in older files]
 func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, error) {
 	memberRows, err := f.GetRows("Mitglieder")
 	if err != nil {
@@ -58,6 +59,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 
 	type memberData struct {
 		name1, name2, email, iban, businessRole, strasse, plz, ort string
+		titel, telefon, kontoinhaber, bankname, sepaMandatDatum    string
 	}
 	members := make(map[string]memberData, len(memberRows))
 	for i := 1; i < len(memberRows); i++ {
@@ -75,6 +77,12 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			strasse:      get(row, 6),
 			plz:          get(row, 7),
 			ort:          get(row, 8),
+			// columns 9 (UID-Nr) and 10 (Status) are not imported here
+			titel:           get(row, 11),
+			telefon:         get(row, 12),
+			kontoinhaber:    get(row, 13),
+			bankname:        get(row, 14),
+			sepaMandatDatum: get(row, 15),
 		}
 	}
 
@@ -122,6 +130,13 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			MPStrasse:           get(row, 7),
 			MPPlz:               get(row, 8),
 			MPOrt:               get(row, 9),
+			MPUmspannwerk:       get(row, 10),
+			MPAnlagenname:       get(row, 11),
+			Titel:               m.titel,
+			Telefon:             m.telefon,
+			Kontoinhaber:        m.kontoinhaber,
+			Bankname:            m.bankname,
+			SepaMandatDatum:     m.sepaMandatDatum,
 		})
 	}
 	return result, nil

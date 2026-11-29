@@ -2237,6 +2237,10 @@ func (w *Worker) processCMRevokeUnsolicited(ctx context.Context, msgID uuid.UUID
 // status "error" or "rejected". Called in a goroutine, non-blocking.
 // It is idempotent: if error_notification_sent_at is already set the email is skipped.
 func (w *Worker) sendEDAErrorNotification(ctx context.Context, proc *domain.EDAProcess, eeg *domain.EEG) {
+	// A failed Teilnahmefaktor-Änderung also concerns the member who asked for it
+	// (own idempotency via customer_notified_at, independent of the operator mail).
+	w.sendFactorChangeFailedToMember(ctx, proc, eeg)
+
 	if proc.ErrorNotificationSentAt != nil {
 		// Notification already sent for this process — skip.
 		return

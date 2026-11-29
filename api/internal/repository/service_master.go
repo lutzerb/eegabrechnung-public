@@ -66,21 +66,23 @@ func (r *MemberRepository) CreateWithExternalID(ctx context.Context, m *domain.M
 	if m.Status == "" {
 		m.Status = "ACTIVE"
 	}
-	q := `INSERT INTO members (eeg_id, mitglieds_nr, kundenkonto, name1, name2, email, iban, strasse, plz, ort, business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, tariff_schedule_id, external_id, sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text)
-	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+	q := `INSERT INTO members (eeg_id, mitglieds_nr, kundenkonto, name1, name2, email, iban, strasse, plz, ort, business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, tariff_schedule_id, external_id, sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text,
+	                           titel, telefon, kontoinhaber, bankname)
+	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 	      RETURNING id, created_at`
 	return r.db.QueryRow(ctx, q,
 		m.EegID, m.MitgliedsNr, m.Kundenkonto, m.Name1, m.Name2, m.Email, m.IBAN, m.Strasse, m.Plz, m.Ort,
 		m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct, m.Status,
 		m.BeitrittsDatum, m.AustrittsDatum, m.TariffScheduleID, externalID,
 		m.SepaMandateSignedAt, m.SepaMandateSignedIP, m.SepaMandateText,
+		m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname,
 	).Scan(&m.ID, &m.CreatedAt)
 }
 
 // SetMandateFields setzt die Mandats-Nachweisfelder (IBAN bleibt unberührt).
 func (r *MemberRepository) SetMandateFields(ctx context.Context, memberID uuid.UUID, signedAt *time.Time, ip, text string) error {
 	_, err := r.db.Exec(ctx,
-		`UPDATE members SET sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4 WHERE id = $1`,
+		`UPDATE members SET sepa_mandate_signed_at = $2, sepa_mandate_signed_ip = $3, sepa_mandate_text = $4, sepa_mandate_quelle = '' WHERE id = $1`,
 		memberID, signedAt, ip, text)
 	if err != nil {
 		return fmt.Errorf("set mandate fields: %w", err)

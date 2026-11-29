@@ -404,3 +404,30 @@ func (r *EDAProcessRepository) SetMeterPointID(ctx context.Context, id uuid.UUID
 	)
 	return err
 }
+
+// LatestFactorChangesByZaehlpunkt returns, per Zählpunkt, the most recent
+// EC_PRTFACT_CHG process of the EEG for the given Zählpunkte. Used by the member
+// portal to show the state of a requested Teilnahmefaktor-Änderung.
+func (r *EDAProcessRepository) LatestFactorChangesByZaehlpunkt(ctx context.Context, eegID uuid.UUID, zaehlpunkte []string) (map[string]domain.EDAProcess, error) {
+	out := map[string]domain.EDAProcess{}
+	if len(zaehlpunkte) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT ON (zaehlpunkt) `+edaProcessCols+`
+		FROM eda_processes
+		WHERE eeg_id = $1 AND process_type = 'EC_PRTFACT_CHG' AND zaehlpunkt = ANY($2)
+		ORDER BY zaehlpunkt, initiated_at DESC`, eegID, zaehlpunkte)
+	if err != nil {
+		return nil, fmt.Errorf("query: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p domain.EDAProcess
+		if err := scanEDAProcess(rows, &p); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		out[p.Zaehlpunkt] = p
+	}
+	return out, rows.Err()
+}

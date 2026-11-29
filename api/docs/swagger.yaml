@@ -2,6 +2,8 @@ basePath: /api/v1
 definitions:
   domain.BillingRun:
     properties:
+      billing_type:
+        type: string
       created_at:
         type: string
       eeg_id:
@@ -10,6 +12,10 @@ definitions:
         type: string
       invoice_count:
         type: integer
+      member_ids:
+        items:
+          type: string
+        type: array
       period_end:
         type: string
       period_start:
@@ -47,6 +53,9 @@ definitions:
         type: string
       direction:
         type: string
+      eda_process_id:
+        description: links to the originating eda_processes row, when matched
+        type: string
       error_msg:
         type: string
       from_address:
@@ -82,6 +91,8 @@ definitions:
         type: string
       created_at:
         type: string
+      customer_notified_at:
+        type: string
       date_to:
         description: ECMPList DateTo
         type: string
@@ -110,13 +121,23 @@ definitions:
       member_name:
         description: Joined field — only populated by ListByEEG, empty in other queries.
         type: string
+      meter_owner_name:
+        type: string
       meter_point_id:
         type: string
       participation_factor:
         type: number
+      portal_approval_url:
+        type: string
       process_type:
         description: EC_REQ_ONL, EC_REQ_OFF, CM_REV_SP, EC_PRTFACT_CHG, CR_REQ_PT
         type: string
+      response_codes:
+        description: Response info from inbound CMNotification (populated by worker
+          on ANTWORT/ZUSTIMMUNG_ECON).
+        items:
+          type: string
+        type: array
       share_type:
         description: GC, RC_R, RC_L, CC, NONE, MULTI
         type: string
@@ -186,13 +207,24 @@ definitions:
       discount_pct:
         description: discount on consumption in %
         type: number
+      display_name:
+        description: |-
+          Optional alias shown everywhere except legally binding documents (invoice
+          Rechnungssteller block, SEPA XML/mandate, onboarding declaration) - those
+          always use Name. Empty means "no alias", see DisplayNameOrName.
+        type: string
+      eda_dis_model:
+        description: 'ECDisModel declared to the Netzbetreiber for this community:
+          S (statisch) | D (dynamisch, default)'
+        type: string
       eda_imap_host:
         description: |-
           Per-EEG EDA credentials (IMAP polling + SMTP send to edanet.at).
-          Passwords are stored encrypted in the DB; the repository decrypts them.
-          Returned as "***" via API if set; send empty or "***" to keep existing.
-        type: string
-      eda_imap_password:
+          Passwords are stored encrypted in the DB; the repository decrypts them for
+          internal use (worker, mail send) but they are NEVER serialized to JSON
+          (json:"-") — API responses and backups only carry the Has* flags below.
+          Updates send the password via the handler's own request struct; empty
+          means "keep existing".
         type: string
       eda_imap_user:
         type: string
@@ -206,16 +238,30 @@ definitions:
         type: string
       eda_smtp_host:
         type: string
-      eda_smtp_password:
-        type: string
       eda_smtp_user:
         type: string
       eda_transition_date:
         description: EDA communication settings (Austrian MaKo protocol)
         type: string
+      energy_imbalance_threshold_promille:
+        description: |-
+          EnergyImbalanceThresholdPromille is the tolerance (‰ of the larger total) for the
+          community-wide generation-vs-consumption balance warning on billing runs. Default 1 (=0.1%).
+        type: number
       energy_price:
         description: consumer work price ct/kWh (net)
         type: number
+      extra_meters_enabled:
+        description: |-
+          ExtraMetersEnabled toggles the Zusatzzähler feature (manually-read submeters,
+          e.g. Wärmepumpe) for this EEG. Default false — the UI only shows the extra-meter
+          management pages/cards when this is on.
+        type: boolean
+      fee_billing_mode:
+        description: |-
+          Controls how fixed fees (meter/participation fee, Zählpunktsgebühr) are charged:
+          per_month (default: fee × started calendar months of the billing period) | per_invoice (once per billing run)
+        type: string
       free_kwh:
         description: complimentary kWh per member per period
         type: number
@@ -227,6 +273,9 @@ definitions:
         type: integer
       gemeinschaft_id:
         type: string
+      gemeinschaft_typ:
+        description: EEG, GEA, BEG, P2P or EVA
+        type: string
       generate_credit_notes:
         description: Credit note settings (for VAT-liable producers)
         type: boolean
@@ -234,13 +283,142 @@ definitions:
         description: Founding date — coverage tool will not flag days before this
           as missing
         type: string
+      has_eda_imap_password:
+        description: |-
+          Read-only indicators whether an (encrypted) password is stored — lets the
+          UI show "Passwort gesetzt" without ever transporting the secret itself.
+        type: boolean
+      has_eda_smtp_password:
+        type: boolean
+      has_smtp_password:
+        type: boolean
       iban:
         description: SEPA banking details for payment file generation
         type: string
       id:
         type: string
+      invoice_accent_color:
+        description: hex, e.g. "#c9b89a"
+        type: string
+      invoice_always_show_zaehlpunkt:
+        description: |-
+          Forces the "individuell" design's Zählpunkt sub-heading band to show
+          even when the invoice covers only a single Zählpunkt (see
+          InvoiceTheme.AlwaysShowZaehlpunkt / showZPHeadings in pdf_theme.go).
+        type: boolean
+      invoice_chart_color_community_bezug:
+        description: |-
+          Per-segment hex colors for the percentage chart variant only (see
+          InvoiceTheme.ChartColor* / drawPercentBarChartThemed in pdf_theme.go) — the
+          absolute chart (drawBarChartThemed) keeps its own fixed blue/green.
+        type: string
+      invoice_chart_color_community_einspeisung:
+        type: string
+      invoice_chart_color_netzbezug:
+        type: string
+      invoice_chart_color_resteinspeisung:
+        type: string
+      invoice_chart_label_bezug:
+        type: string
+      invoice_chart_label_community:
+        description: |-
+          Legend/axis label overrides for the Verbrauchsentwicklungsgrafik (see
+          InvoiceTheme.ChartLabel* / drawBarChartThemed / drawPercentBarChartThemed) —
+          empty falls back to the hardcoded German default, same convention as
+          InvoiceChartTitle. Community*/Netzbezug/Resteinspeisung apply to the
+          percentage chart variant; Bezug/Einspeisung apply to the absolute chart.
+        type: string
+      invoice_chart_label_community_bezug:
+        type: string
+      invoice_chart_label_community_einspeisung:
+        type: string
+      invoice_chart_label_einspeisung:
+        type: string
+      invoice_chart_label_netzbezug:
+        type: string
+      invoice_chart_label_resteinspeisung:
+        type: string
+      invoice_chart_title:
+        description: |-
+          Optional custom title for the Verbrauchsentwicklungsgrafik; empty falls back
+          to the chart type's built-in default title (see InvoiceTheme.ChartTitle).
+        type: string
+      invoice_chart_type:
+        description: |-
+          Which Verbrauchsentwicklungsgrafik the "individuell" design shows: "absolute"
+          (default, kWh bar chart) or "percentage" (100%-stacked Community-vs-Netz/Rest
+          chart, see InvoiceTheme.ChartType / drawPercentBarChartThemed in pdf_theme.go).
+        type: string
+      invoice_compact_ku_amount:
+        description: |-
+          Kleinunternehmer-EEG (UseVat=false) im "individuell"-Design: statt Netto/USt 0 %/Brutto
+          nur eine Zeile "Betrag Bezug" (mit § 6 Z 27-Hinweis), siehe InvoiceTheme.CompactKuAmount.
+        type: boolean
+      invoice_design:
+        description: |-
+          Invoice visual design: "standard" (default fpdf layout) or "individuell" (alternate
+          Oikos-style layout, see internal/invoice/pdf_theme.go). The four fields below are only
+          applied when InvoiceDesign == "individuell".
+        type: string
+      invoice_email_body:
+        type: string
+      invoice_email_subject:
+        description: |-
+          Free-form template for the Rechnung/Gutschrift dispatch email's subject/body.
+          Empty (default) = fall back to the hardcoded text in invoice/email.go.
+          Supports {{name}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/
+          {{dokumenttyp}}/{{rechnungsnummer}}/{{zeitraum}}/{{zeitraum_von}}/{{zeitraum_bis}}/
+          {{betrag}}/{{bezug_kwh}}/{{einspeisung_kwh}}/{{bezug_zeile}}/{{einspeisung_zeile}}/
+          {{gesamtbetrag_zeile}}/{{zahlungshinweis}}/{{portal_link}}.
+        type: string
+      invoice_energy_label_abnahme_energiegemeinschaft:
+        type: string
+      invoice_energy_label_community_verbrauch:
+        type: string
+      invoice_energy_label_gesamteinspeisung:
+        description: |-
+          Column headers for the generation-side counterpart table (Gesamteinspeisung/
+          Abnahme durch Energiegemeinschaft/Resteinspeisung, see drawGenerationPeriodTable)
+          — rendered alongside the consumption table above when the member has generation.
+        type: string
+      invoice_energy_label_gesamtverbrauch:
+        type: string
+      invoice_energy_label_netzbezug:
+        type: string
+      invoice_energy_label_resteinspeisung:
+        type: string
+      invoice_energy_label_zeitraum_bis:
+        type: string
+      invoice_energy_label_zeitraum_von:
+        description: |-
+          Column headers for the "individuell" design's energy breakdown table
+          (see internal/invoice/pdf_theme.go's drawEnergyPeriodTable). Not used by
+          the standard design (no equivalent table there).
+        type: string
+      invoice_font_family:
+        description: dejavu | roboto | opensans | ptserif
+        type: string
+      invoice_font_size:
+        description: pt, 8-12
+        type: integer
+      invoice_footer_mode:
+        description: |-
+          How InvoiceFooterText is rendered by the "individuell" design (pdf_theme.go):
+          "inline" (default) draws it once after the content, on whichever page that
+          lands on — "page" registers it as a real fpdf page footer, repeated at a fixed
+          position at the bottom of every page. Ignored by the standard design, which
+          always renders the footer inline.
+        type: string
       invoice_footer_text:
         type: string
+      invoice_logo_left:
+        type: boolean
+      invoice_logo_scale:
+        description: |-
+          Logo height scale factor for the "individuell" design (see
+          InvoiceTheme.LogoScale in pdf_theme.go); 1.0 = unscaled (auto-matches
+          the EEG address block height). Valid range 0.5-2.5.
+        type: number
       invoice_number_digits:
         type: integer
       invoice_number_prefix:
@@ -248,19 +426,70 @@ definitions:
       invoice_number_start:
         description: first invoice number for this EEG
         type: integer
+      invoice_payment_notice_mode:
+        description: |-
+          Controls the "Zahlungshinweis" paragraph on consumer invoices (and, when not
+          "none", the Gutschrift's "Auszahlung" paragraph too): sepa_lastschrift
+          (default) | ueberweisung | custom | none
+        type: string
+      invoice_payment_notice_text:
+        description: |-
+          Free-text template used when InvoicePaymentNoticeMode == "custom". Supports
+          {betrag}/{iban}/{eeg_iban}/{eeg_bic}/{datum} placeholders (same convention
+          as OnboardingContractText's {iban}/{datum}).
+        type: string
       invoice_post_text:
         type: string
       invoice_pre_text:
         type: string
+      invoice_row_spacing:
+        description: |-
+          Line/row spacing scale factor for the "individuell" design (see
+          InvoiceTheme.RowSpacing / theme.h() in pdf_theme.go); 1.0 = unscaled.
+        type: number
+      invoice_show_monthly_breakdown:
+        description: |-
+          Whether the "individuell" design's measurement table (top) and pricing
+          table (bottom) list every calendar month individually on multi-month
+          invoices, or collapse to the period total per Zählpunkt/direction.
+          Default true (unchanged current behavior). pdf_theme.go still forces
+          monthly rows regardless of this flag whenever the tariff price actually
+          varied across months (see monthlyEnergyPriceVaries/monthlyGenerationPriceVaries).
+        type: boolean
+      invoice_show_zero_fee_fixgebuehr:
+        description: |-
+          Whether each fee-type line item is shown even when its total is 0,00 € —
+          individually selectable per fee type, applies to both invoice designs.
+        type: boolean
+      invoice_show_zero_fee_servicegebuehr_bezug:
+        type: boolean
+      invoice_show_zero_fee_servicegebuehr_einspeisung:
+        type: boolean
+      invoice_show_zero_fee_zaehlpunktsgebuehr:
+        type: boolean
       is_demo:
         description: IsDemo marks this EEG as a demo — emails and EDA messages are
           suppressed
         type: boolean
+      kundenkonto_start:
+        description: |-
+          KundenkontoStart is a per-EEG floor/suggestion for the freely-editable
+          Kundenkonto field on members — NOT a cross-EEG or org-wide sequence. An
+          org with several EEGs that wants "virtually continuous" numbers across
+          them sets a different start per EEG manually.
+        type: integer
       logo_path:
         description: Company logo path (stored as absolute filesystem path)
         type: string
       meter_fee_eur:
-        description: fixed fee per consumer meter point per period
+        description: flat fixed fee per member per period (not per meter point, despite
+          the name)
+        type: number
+      min_invoice_amount_eur:
+        description: |-
+          MinInvoiceAmountEur: Mindestbetrag je Rechnung for the "bisher offener Betrag"
+          card in the member portal; 0 = off. Not part of the EEG repository scan —
+          GetEEG/UpdateEEG fill it via EEGRepository.GetMinInvoiceAmountEur.
         type: number
       name:
         type: string
@@ -270,6 +499,11 @@ definitions:
         description: Onboarding contract text shown to applicants (may include {iban}
           and {datum} placeholders)
         type: string
+      onboarding_reminder_enabled:
+        description: |-
+          OnboardingReminderEnabled gates both 72h onboarding reminders (eda_sent requests
+          and abandoned email verifications). Default true.
+        type: boolean
       organization_id:
         type: string
       ort:
@@ -279,6 +513,13 @@ definitions:
         type: number
       plz:
         type: string
+      portal_show_community_stats:
+        description: |-
+          Portal: whether to show EEG-wide community statistics ("Übersicht Gemeinschaft": total
+          generation, Autarkiegrad, Eigenverbrauchsanteil, community consumption breakdown) in the
+          member portal. Distinct from PortalShowFullEnergy, which only affects a member's OWN
+          totals. Default false (opt-in) — see migration 117.
+        type: boolean
       portal_show_full_energy:
         description: 'Portal: whether to show full energy data (total consumption/generation)
           in the member portal'
@@ -286,6 +527,49 @@ definitions:
       producer_price:
         description: producer feed-in price ct/kWh (net)
         type: number
+      referral_bonus_eur:
+        description: |-
+          ReferralBonusEur (Migration 114) is the default flat referral-bonus credit an
+          admin grants a member for successfully referring a new member (Mitglieder
+          werben Mitglieder). Editable per grant, this is only the pre-filled default.
+        type: number
+      referral_enabled:
+        description: ReferralEnabled (Migration 124) switches the whole "Mitglieder
+          werben Mitglieder" concept on/off per EEG.
+        type: boolean
+      referral_options:
+        description: |-
+          ReferralOptions is the EEG-configurable list of "how did you hear about us" choices
+          shown on the public onboarding form. "Sonstiges" is always additionally offered by
+          the frontend and is not part of this list.
+        items:
+          type: string
+        type: array
+      report_chart_color_ausgetauscht:
+        description: |-
+          Report page chart colors (web reports page, /eegs/{id}/reports — see
+          web/components/energy-charts.tsx). Independent of the InvoiceChartColor*
+          fields above, which only affect the PDF invoice chart. Each defaults (via
+          the migration 122 column default) to the chart's original hardcoded hex.
+        type: string
+      report_chart_color_billed_bezug:
+        type: string
+      report_chart_color_billed_einspeisung:
+        type: string
+      report_chart_color_einnahmen:
+        type: string
+      report_chart_color_einspeisung_eeg:
+        type: string
+      report_chart_color_gutschriften:
+        type: string
+      report_chart_color_member_bezug:
+        type: string
+      report_chart_color_member_einspeisung:
+        type: string
+      report_chart_color_restbedarf:
+        type: string
+      report_chart_color_resteinspeisung:
+        type: string
       sepa_creditor_id:
         description: SEPA Gläubiger-ID for pain.008
         type: string
@@ -294,13 +578,25 @@ definitions:
           SepaPreNotificationDays is the minimum days between invoice date and SEPA collection.
           SEPA Rulebook mandates ≥14 days. Configurable per EEG. Default: 14.
         type: integer
+      servicegebuehr_bezug_ct_kwh:
+        description: |-
+          Optional per-kWh service fee, separate from EnergyPrice/ProducerPrice, shown
+          as its own invoice line. ServicegebuehrBezugCtKwh is charged on billed
+          consumption kWh and folded into the consumption (Bezug) net amount, so it
+          carries the same EEG-level VAT as the rest of the Bezug side.
+          ServicegebuehrEinspeisungCtKwh is charged on generation kWh but is ALSO
+          folded into the consumption net amount (not GenerationCredit) so it uses the
+          same EEG-level VAT instead of the member-specific generation VAT — the net
+          cash effect (a higher amount owed / lower payout) is identical to deducting
+          it from the feed-in credit directly. Both default to 0 (feature unused).
+        type: number
+      servicegebuehr_einspeisung_ct_kwh:
+        type: number
       smtp_from:
         type: string
       smtp_host:
         description: Per-EEG invoice SMTP credentials (Rechnungsversand via resend
           / own SMTP).
-        type: string
-      smtp_password:
         type: string
       smtp_user:
         type: string
@@ -315,6 +611,9 @@ definitions:
         type: boolean
       vat_pct:
         description: VAT percentage (e.g. 20)
+        type: number
+      zaehlpunkts_gebuehr_eur:
+        description: fee per active meter point per member per period
         type: number
     type: object
   domain.EEGMeterParticipation:
@@ -339,6 +638,15 @@ definitions:
         type: string
       valid_until:
         description: nil = open-ended
+        type: string
+    type: object
+  domain.EffectiveTariff:
+    properties:
+      name:
+        type: string
+      schedule_id:
+        type: string
+      source:
         type: string
     type: object
   domain.EnergyReading:
@@ -431,6 +739,9 @@ definitions:
       net_amount:
         description: net amount before VAT
         type: number
+      paid_at:
+        description: Payment tracking
+        type: string
       pdf_path:
         type: string
       period_end:
@@ -468,12 +779,15 @@ definitions:
     properties:
       austritts_datum:
         type: string
+      bankname:
+        description: Bankname is the bank's name. Informational only.
+        type: string
       beitritts_datum:
         type: string
       business_role:
         description: |-
           BusinessRole classifies the member for VAT purposes on credit notes.
-          Valid values: "privat", "kleinunternehmer", "landwirt_pauschaliert",
+          Valid values: "privat", "kleinunternehmer", "verein", "landwirt_pauschaliert",
           "unternehmen", "gemeinde_bga", "gemeinde_hoheitlich"
         type: string
       created_at:
@@ -486,6 +800,18 @@ definitions:
         type: string
       id:
         type: string
+      kontoinhaber:
+        description: |-
+          Kontoinhaber is the account holder of IBAN when it differs from the member
+          (e.g. partner, company). Empty = the member's own name (see AccountHolderName).
+        type: string
+      kundenkonto:
+        description: |-
+          Kundenkonto is a freely editable customer account number (e.g. for the
+          EEG operator's own external bookkeeping/CRM), independent of MitgliedsNr.
+          Empty = not yet assigned. Unique per EEG (members_eeg_kundenkonto_uidx),
+          never org-wide.
+        type: string
       mitglieds_nr:
         type: string
       name1:
@@ -495,6 +821,23 @@ definitions:
       ort:
         type: string
       plz:
+        type: string
+      referral_code:
+        description: |-
+          ReferralCode (Migration 114) is a lazily-generated, unguessable token used to
+          build this member's personal "Mitglieder werben Mitglieder" invite link. Empty
+          until first requested via the member portal.
+        type: string
+      referred_by_member_id:
+        description: |-
+          ReferredByMemberID is set when this member joined via another member's referral
+          link (resolved server-side from the onboarding request's referral code at
+          submit time, carried over on conversion). Nil for organic joins.
+        type: string
+      sepa_mandate_quelle:
+        description: |-
+          SepaMandateQuelle: "" = online signed (onboarding/portal/service API),
+          SepaMandateQuelleManuell = date entered by an admin (paper mandate, migration).
         type: string
       sepa_mandate_signed_at:
         description: SEPA mandate data captured during onboarding (used for mandate
@@ -509,6 +852,17 @@ definitions:
           NEW | INACTIVE'
         type: string
       strasse:
+        type: string
+      tariff_schedule_id:
+        description: |-
+          TariffScheduleID (Migration 121) is the EEG-wide tariff plan explicitly assigned to the
+          member; nil = the EEG's Standardtarif applies.
+        type: string
+      telefon:
+        type: string
+      titel:
+        description: Titel is an optional academic title / salutation suffix (e.g.
+          "DI (FH)", "Mag."). Informational.
         type: string
       uid_nummer:
         description: |-
@@ -539,6 +893,9 @@ definitions:
         type: number
       invoice_count:
         type: integer
+      l3_reading_count:
+        description: number of L3 (faulty) readings in the period; 0 in billed mode
+        type: integer
       member_id:
         type: string
       total_amount:
@@ -547,6 +904,11 @@ definitions:
   domain.MeterPoint:
     properties:
       abgemeldet_am:
+        type: string
+      anlagenname:
+        description: |-
+          Anlagenname is the member-given name of the Zählpunkt/plant (e.g. "PV Dach Süd"),
+          printed next to the Zählpunkt on invoices and in reports. Optional.
         type: string
       consent_id:
         description: NB-assigned ConsentId from ZUSTIMMUNG_ECON; required for CM_REV_SP
@@ -568,9 +930,19 @@ definitions:
         type: string
       notes:
         type: string
+      ort:
+        type: string
+      plz:
+        type: string
       registriert_seit:
         type: string
       status:
+        type: string
+      strasse:
+        description: optional, informational Standort-Adresse
+        type: string
+      umspannwerk:
+        description: optional, informational Umspannwerk of the Zählpunkt
         type: string
       verteilungsmodell:
         type: string
@@ -578,6 +950,30 @@ definitions:
         type: string
       zugeteilte_menge_pct:
         type: number
+    type: object
+  domain.MeterPointRegistrationPeriod:
+    properties:
+      abgemeldet_am:
+        type: string
+      consent_id:
+        type: string
+      created_at:
+        type: string
+      eeg_id:
+        type: string
+      id:
+        type: string
+      meter_point_id:
+        type: string
+      reason:
+        type: string
+      registriert_seit:
+        type: string
+      source:
+        description: eda | manual | backfill
+        type: string
+      zaehlpunkt:
+        type: string
     type: object
   domain.MonthlyEnergyRow:
     properties:
@@ -596,6 +992,9 @@ definitions:
     type: object
   domain.OnboardingMeterPoint:
     properties:
+      anlagenname:
+        description: optional name of the Zählpunkt/plant
+        type: string
       direction:
         description: CONSUMPTION or GENERATION
         type: string
@@ -603,9 +1002,16 @@ definitions:
         description: PV | Windkraft | Wasserkraft | Biomasse | Sonstige — only for
           GENERATION
         type: string
+      ort:
+        type: string
       participation_factor:
         description: 0..100; 0 means default (100)
         type: number
+      plz:
+        type: string
+      strasse:
+        description: optional Standort-Adresse
+        type: string
       zaehlpunkt:
         type: string
     type: object
@@ -654,6 +1060,27 @@ definitions:
         type: string
       plz:
         type: string
+      referral_code_entered:
+        description: |-
+          ReferredByName/Code are display-only (filled by the admin handlers, not stored):
+          the referring member's name and their code, so the admin sees who recruited the applicant.
+        type: string
+      referral_source:
+        description: 'optional: how the applicant heard about the EEG'
+        type: string
+      referral_source_note:
+        description: optional free text, only meaningful when ReferralSource == "Sonstiges"
+        type: string
+      referred_by_code:
+        type: string
+      referred_by_member_id:
+        description: |-
+          ReferredByMemberID is resolved server-side from an optional referral code
+          submitted with the application (never trusted/shown back to the applicant —
+          see handler.SubmitOnboarding). Nil when no valid code was given.
+        type: string
+      referred_by_name:
+        type: string
       reminder_sent_at:
         type: string
       status:
@@ -666,6 +1093,27 @@ definitions:
         type: string
       use_vat:
         type: boolean
+    type: object
+  domain.SepaMandateHistoryEntry:
+    properties:
+      archived_at:
+        type: string
+      eeg_id:
+        type: string
+      iban:
+        type: string
+      id:
+        type: string
+      member_id:
+        type: string
+      reason:
+        type: string
+      signed_at:
+        type: string
+      signed_ip:
+        type: string
+      signed_text:
+        type: string
     type: object
   domain.TariffEntry:
     properties:
@@ -688,8 +1136,14 @@ definitions:
     type: object
   domain.TariffSchedule:
     properties:
+      assigned_member_count:
+        description: AssignedMemberCount is the number of members explicitly assigned
+          to this EEG-wide plan.
+        type: integer
       created_at:
         type: string
+      discount_pct_override:
+        type: number
       eeg_id:
         type: string
       entries:
@@ -698,15 +1152,40 @@ definitions:
         type: array
       entry_count:
         type: integer
+      free_kwh_override:
+        description: Member-specific overrides (only meaningful when MemberID != nil).
+          nil = use EEG default.
+        type: number
       granularity:
         description: annual | monthly | daily | quarter_hour
         type: string
       id:
         type: string
       is_active:
+        description: |-
+          IsActive on an EEG-wide plan means "released/assignable" (several may be active in parallel);
+          on an Individualtarif it means "currently applied" (at most one per member).
         type: boolean
+      is_default:
+        description: IsDefault marks the EEG-wide Standardtarif (exactly one per EEG,
+          always active).
+        type: boolean
+      member_id:
+        type: string
+      meter_fee_eur_override:
+        type: number
       name:
         type: string
+      participation_fee_eur_override:
+        type: number
+      servicegebuehr_bezug_ct_kwh_override:
+        description: nil = EEG default rate, 0 = member is exempt from this service
+          fee, otherwise a custom rate.
+        type: number
+      servicegebuehr_einspeisung_ct_kwh_override:
+        type: number
+      zaehlpunkts_gebuehr_eur_override:
+        type: number
     type: object
   domain.User:
     properties:
@@ -733,6 +1212,10 @@ definitions:
         type: string
       eeg:
         $ref: '#/definitions/domain.EEG'
+      included:
+        items:
+          type: string
+        type: array
       invoices:
         items:
           $ref: '#/definitions/domain.Invoice'
@@ -760,8 +1243,36 @@ definitions:
       version:
         type: string
     type: object
+  handler.OBISEntry:
+    properties:
+      message_created_at:
+        type: string
+      message_id:
+        type: string
+      meter_code:
+        type: string
+      quality:
+        type: string
+      value:
+        type: number
+    type: object
+  handler.activeNetzbetreiberResponse:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      unresolved:
+        type: boolean
+    type: object
   handler.anmeldungRequest:
     properties:
+      energy_direction:
+        description: CONSUMPTION or GENERATION
+        type: string
+      force:
+        description: skip the already-active-Anmeldung check (confirmed by the user)
+        type: boolean
       participation_factor:
         description: 0..100
         type: number
@@ -779,6 +1290,24 @@ definitions:
       austritt_datum:
         description: YYYY-MM-DD, must be >= tomorrow (Vienna time)
         type: string
+    type: object
+  handler.bulkKundenkontoRequest:
+    properties:
+      member_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  handler.bulkTariffPlanRequest:
+    properties:
+      all:
+        type: boolean
+      member_ids:
+        items:
+          type: string
+        type: array
+      tariff_schedule_id:
+        $ref: '#/definitions/handler.optionalUUID'
     type: object
   handler.createUserRequest:
     properties:
@@ -835,6 +1364,10 @@ definitions:
         type: string
       discount_pct:
         type: number
+      display_name:
+        type: string
+      eda_dis_model:
+        type: string
       eda_imap_host:
         description: Per-EEG EDA credentials (IMAP + SMTP for MaKo)
         type: string
@@ -856,8 +1389,16 @@ definitions:
         type: string
       eda_transition_date:
         type: string
+      energy_imbalance_threshold_promille:
+        description: Energy imbalance warning tolerance (‰)
+        type: number
       energy_price:
         type: number
+      extra_meters_enabled:
+        description: Zusatzzähler feature toggle — see domain.EEG for field meaning
+        type: boolean
+      fee_billing_mode:
+        type: string
       free_kwh:
         type: number
       gap_alert_enabled:
@@ -867,6 +1408,8 @@ definitions:
         type: integer
       gemeinschaft_id:
         type: string
+      gemeinschaft_typ:
+        type: string
       generate_credit_notes:
         type: boolean
       gruendungsdatum:
@@ -874,19 +1417,109 @@ definitions:
         type: string
       iban:
         type: string
+      invoice_accent_color:
+        type: string
+      invoice_always_show_zaehlpunkt:
+        type: boolean
+      invoice_chart_color_community_bezug:
+        type: string
+      invoice_chart_color_community_einspeisung:
+        type: string
+      invoice_chart_color_netzbezug:
+        type: string
+      invoice_chart_color_resteinspeisung:
+        type: string
+      invoice_chart_label_bezug:
+        type: string
+      invoice_chart_label_community:
+        type: string
+      invoice_chart_label_community_bezug:
+        type: string
+      invoice_chart_label_community_einspeisung:
+        type: string
+      invoice_chart_label_einspeisung:
+        type: string
+      invoice_chart_label_netzbezug:
+        type: string
+      invoice_chart_label_resteinspeisung:
+        type: string
+      invoice_chart_title:
+        type: string
+      invoice_chart_type:
+        type: string
+      invoice_compact_ku_amount:
+        type: boolean
+      invoice_design:
+        description: Invoice visual design ("standard" | "individuell") — see domain.EEG
+          for field meaning
+        type: string
+      invoice_email_body:
+        type: string
+      invoice_email_subject:
+        type: string
+      invoice_energy_label_abnahme_energiegemeinschaft:
+        type: string
+      invoice_energy_label_community_verbrauch:
+        type: string
+      invoice_energy_label_gesamteinspeisung:
+        type: string
+      invoice_energy_label_gesamtverbrauch:
+        type: string
+      invoice_energy_label_netzbezug:
+        type: string
+      invoice_energy_label_resteinspeisung:
+        type: string
+      invoice_energy_label_zeitraum_bis:
+        type: string
+      invoice_energy_label_zeitraum_von:
+        description: Energy table labels + zero-fee display — see domain.EEG for field
+          meaning
+        type: string
+      invoice_font_family:
+        type: string
+      invoice_font_size:
+        type: integer
+      invoice_footer_mode:
+        type: string
       invoice_footer_text:
         type: string
+      invoice_logo_left:
+        type: boolean
+      invoice_logo_scale:
+        type: number
       invoice_number_digits:
         type: integer
       invoice_number_prefix:
         type: string
       invoice_number_start:
         type: integer
+      invoice_payment_notice_mode:
+        type: string
+      invoice_payment_notice_text:
+        type: string
       invoice_post_text:
         type: string
       invoice_pre_text:
         type: string
+      invoice_row_spacing:
+        type: number
+      invoice_show_monthly_breakdown:
+        type: boolean
+      invoice_show_zero_fee_fixgebuehr:
+        type: boolean
+      invoice_show_zero_fee_servicegebuehr_bezug:
+        type: boolean
+      invoice_show_zero_fee_servicegebuehr_einspeisung:
+        type: boolean
+      invoice_show_zero_fee_zaehlpunktsgebuehr:
+        type: boolean
+      kundenkonto_start:
+        type: integer
       meter_fee_eur:
+        type: number
+      min_invoice_amount_eur:
+        description: Mindestbetrag je Rechnung (portal open-balance card); nil = keep
+          the stored value
         type: number
       name:
         type: string
@@ -895,19 +1528,54 @@ definitions:
       onboarding_contract_text:
         description: Onboarding
         type: string
+      onboarding_reminder_enabled:
+        description: Onboarding reminders (72h follow-ups); nil = keep the stored
+          value
+        type: boolean
       ort:
         type: string
       participation_fee_eur:
         type: number
       plz:
         type: string
+      portal_show_community_stats:
+        type: boolean
       portal_show_full_energy:
         description: Member portal
         type: boolean
       producer_price:
         type: number
+      referral_options:
+        items:
+          type: string
+        type: array
+      report_chart_color_ausgetauscht:
+        description: Web reports page chart colors — see domain.EEG for field meaning
+        type: string
+      report_chart_color_billed_bezug:
+        type: string
+      report_chart_color_billed_einspeisung:
+        type: string
+      report_chart_color_einnahmen:
+        type: string
+      report_chart_color_einspeisung_eeg:
+        type: string
+      report_chart_color_gutschriften:
+        type: string
+      report_chart_color_member_bezug:
+        type: string
+      report_chart_color_member_einspeisung:
+        type: string
+      report_chart_color_restbedarf:
+        type: string
+      report_chart_color_resteinspeisung:
+        type: string
       sepa_creditor_id:
         type: string
+      servicegebuehr_bezug_ct_kwh:
+        type: number
+      servicegebuehr_einspeisung_ct_kwh:
+        type: number
       smtp_from:
         type: string
       smtp_host:
@@ -926,10 +1594,132 @@ definitions:
         type: boolean
       vat_pct:
         type: number
+      zaehlpunkts_gebuehr_eur:
+        type: number
+    type: object
+  handler.fehlendeDatenPreviewItem:
+    properties:
+      abgemeldet_am:
+        type: string
+      in_flight:
+        type: boolean
+      member_name:
+        type: string
+      missing_ranges:
+        items:
+          $ref: '#/definitions/repository.CategorizedRange'
+        type: array
+      period_id:
+        type: string
+      registriert_seit:
+        type: string
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.fehlendeDatenPreviewResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/handler.fehlendeDatenPreviewItem'
+        type: array
+      total_ranges:
+        type: integer
+    type: object
+  handler.loadPeakDay:
+    properties:
+      date:
+        description: YYYY-MM-DD
+        type: string
+      kw:
+        description: |-
+          Kw: 96 Werte je Wiener Uhrzeit (Index = Stunde×4 + Minute/15), null = kein
+          Messwert. Am Tag der Zeitumstellung im Herbst teilen sich die beiden
+          Viertelstunden zwischen 2 und 3 Uhr einen Platz — es zählt der höhere Wert.
+        items:
+          type: number
+        type: array
+    type: object
+  handler.loadPeakDetailResponse:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/handler.loadPeakDay'
+        type: array
+      meter_point_id:
+        type: string
+      min_kw:
+        type: number
+      month:
+        type: string
+      threshold_kw:
+        type: number
+      top:
+        items:
+          $ref: '#/definitions/handler.loadPeakSlot'
+        type: array
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.loadPeakMeterPoint:
+    properties:
+      meter_point_id:
+        type: string
+      months:
+        items:
+          $ref: '#/definitions/handler.loadPeakMonth'
+        type: array
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.loadPeakMonth:
+    properties:
+      complete:
+        description: 'Complete: vergangener Monat mit mindestens 90 % der Viertelstunden.'
+        type: boolean
+      current:
+        description: 'Current: der laufende Monat, Werte also „bisher".'
+        type: boolean
+      days_over_threshold:
+        type: integer
+      expected_slots:
+        type: integer
+      month:
+        description: YYYY-MM
+        type: string
+      peak_at:
+        description: PeakAt ist der Beginn der höchsten Viertelstunde (RFC 3339, UTC).
+        type: string
+      peak_kw:
+        description: PeakKw fehlt, wenn es in diesem Monat keine Messwerte gibt.
+        type: number
+      qh_over_threshold:
+        type: integer
+      slots:
+        type: integer
+    type: object
+  handler.loadPeakSlot:
+    properties:
+      at:
+        type: string
+      kw:
+        type: number
+    type: object
+  handler.loadPeaksResponse:
+    properties:
+      meter_points:
+        items:
+          $ref: '#/definitions/handler.loadPeakMeterPoint'
+        type: array
+      min_kw:
+        type: number
+      threshold_kw:
+        type: number
     type: object
   handler.memberRequest:
     properties:
       austritts_datum:
+        type: string
+      bankname:
         type: string
       beitritts_datum:
         description: 'BeitrittsDatum / AustrittsDatum: YYYY-MM-DD date strings'
@@ -943,6 +1733,14 @@ definitions:
         type: string
       iban:
         type: string
+      kontoinhaber:
+        description: empty = member's own name is the account holder
+        type: string
+      kundenkonto:
+        description: |-
+          Kundenkonto: freely editable customer account number, independent of
+          MitgliedsNr. Empty = not (yet) assigned. Unique per EEG.
+        type: string
       mitglieds_nr:
         type: string
       name1:
@@ -953,10 +1751,28 @@ definitions:
         type: string
       plz:
         type: string
+      sepa_mandat_datum:
+        description: |-
+          SepaMandatDatum: signature date of the SEPA mandate entered by an admin
+          (YYYY-MM-DD, e.g. paper mandate or taken over from a previous system).
+          Omitted or unchanged = keep the stored mandate; "" = remove the date.
+        type: string
       status:
         description: 'Status: ACTIVE | REGISTERED | NEW | INACTIVE'
         type: string
       strasse:
+        type: string
+      tariff_schedule_id:
+        allOf:
+        - $ref: '#/definitions/handler.optionalUUID'
+        description: |-
+          TariffScheduleID: EEG-wide tariff plan assigned to the member. Omitted = unchanged
+          (Update) / Standardtarif (Create); null or "" = back to the Standardtarif.
+      telefon:
+        type: string
+      titel:
+        description: 'Optional informational fields. Pointers: omitted = unchanged
+          on update, "" = clear.'
         type: string
       uid_nummer:
         description: 'UidNummer: VAT ID of the member. When set → Reverse Charge on
@@ -974,17 +1790,31 @@ definitions:
     properties:
       austritts_datum:
         type: string
+      bankname:
+        type: string
       beitritts_datum:
         type: string
       business_role:
         type: string
       eeg_id:
         type: string
+      effective_tariff:
+        $ref: '#/definitions/domain.EffectiveTariff'
       email:
         type: string
+      extra_meters_count:
+        description: |-
+          ExtraMetersCount is the number of Zusatzzähler (manually-read submeters, any
+          status) the member has — used by the members overview to show a clickable
+          indicator without a per-member follow-up request.
+        type: integer
       iban:
         type: string
       id:
+        type: string
+      kontoinhaber:
+        type: string
+      kundenkonto:
         type: string
       meter_points:
         items:
@@ -1002,9 +1832,27 @@ definitions:
         type: string
       plz:
         type: string
+      referral_code:
+        type: string
+      sepa_mandate_quelle:
+        type: string
+      sepa_mandate_signed_at:
+        description: |-
+          SEPA mandate signature date (nil = none stored; PDF/pain.008 then use created_at)
+          and its origin: "" = online, "manuell" = entered by an admin.
+        type: string
       status:
         type: string
       strasse:
+        type: string
+      tariff_schedule_id:
+        description: |-
+          TariffScheduleID is the explicitly assigned EEG-wide plan (nil = Standardtarif);
+          EffectiveTariff is the plan that is valid right now (Individualtarif > assigned > default).
+        type: string
+      telefon:
+        type: string
+      titel:
         type: string
       uid_nummer:
         type: string
@@ -1013,8 +1861,67 @@ definitions:
       vat_pct:
         type: number
     type: object
+  handler.meterPointHistoryResponse:
+    properties:
+      periods:
+        items:
+          $ref: '#/definitions/domain.MeterPointRegistrationPeriod'
+        type: array
+      processes:
+        items:
+          $ref: '#/definitions/domain.EDAProcess'
+        type: array
+    type: object
+  handler.meterPointReadingRow:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+      meter_point_id:
+        type: string
+      obis:
+        items:
+          $ref: '#/definitions/handler.OBISEntry'
+        type: array
+      quality:
+        description: L0 (total), L1 (measured), L2 (substitute), L3 (faulty — excluded
+          from billing)
+        type: string
+      source:
+        description: '"xlsx" or "eda"'
+        type: string
+      ts:
+        type: string
+      wh_community:
+        type: number
+      wh_self:
+        type: number
+      wh_total:
+        type: number
+    type: object
+  handler.meterPointReadingsResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      readings:
+        items:
+          $ref: '#/definitions/handler.meterPointReadingRow'
+        type: array
+      total_count:
+        type: integer
+    type: object
   handler.meterPointRequest:
     properties:
+      abgemeldet_am:
+        description: manually settable for non-EDA EEGs; "" = keep existing, "clear"
+          = set to NULL
+        type: string
+      anlagenname:
+        description: optional name of the Zählpunkt; nil = unchanged, "" = clear
+        type: string
       energierichtung:
         type: string
       generation_type:
@@ -1022,9 +1929,19 @@ definitions:
         type: string
       notes:
         type: string
+      ort:
+        type: string
+      plz:
+        type: string
       registriert_seit:
         type: string
       status:
+        type: string
+      strasse:
+        description: optional Standort-Adresse; nil = unchanged on update, "" = clear
+        type: string
+      umspannwerk:
+        description: optional; nil = unchanged on update, "" = clear
         type: string
       verteilungsmodell:
         type: string
@@ -1040,10 +1957,15 @@ definitions:
       abmeldung_status:
         description: latest CM_REV_SP status
         type: string
+      anlagenname:
+        type: string
       anmeldung_status:
         description: latest EC_REQ_ONL status
         type: string
       direction:
+        type: string
+      factor_valid_from:
+        description: valid_from of the EDA process that set the factor
         type: string
       generation_type:
         type: string
@@ -1051,10 +1973,29 @@ definitions:
         type: string
       meter_id:
         type: string
+      ort:
+        type: string
       participation_factor:
         type: number
+      plz:
+        type: string
       registriert_seit:
         type: string
+      strasse:
+        type: string
+      umspannwerk:
+        type: string
+    type: object
+  handler.netzbetreiberPrefixesResponse:
+    properties:
+      known_prefixes:
+        items:
+          type: string
+        type: array
+      overrides:
+        additionalProperties:
+          type: string
+        type: object
     type: object
   handler.onboardingSubmitRequest:
     properties:
@@ -1088,12 +2029,83 @@ definitions:
         type: string
       plz:
         type: string
+      referral_code:
+        description: |-
+          ReferralCode is an opaque per-member "Mitglieder werben Mitglieder" code,
+          carried through from an ?ref= link on the onboarding page. Resolved
+          server-side, scoped to this EEG; an unknown/invalid code is silently
+          ignored (never surfaced as an error — see SubmitOnboarding).
+        type: string
+      referral_source:
+        description: 'optional: how the applicant heard about the EEG'
+        type: string
+      referral_source_note:
+        description: optional free text, only meaningful when ReferralSource == "Sonstiges"
+        type: string
       strasse:
         type: string
       uid_nummer:
         type: string
       use_vat:
         type: boolean
+    type: object
+  handler.openBalanceResponse:
+    properties:
+      amount_eur:
+        description: 'AmountEur ist der Bruttosaldo: positiv = das Mitglied zahlt,
+          negativ = Guthaben.'
+        type: number
+      consumption_kwh:
+        type: number
+      enabled:
+        description: |-
+          Enabled ist false, wenn die EEG keinen Mindestbetrag gesetzt hat — das Portal
+          zeigt dann nichts an.
+        type: boolean
+      exit_date:
+        description: |-
+          Austritt. Nach dem Austritt wird sofort schlussabgerechnet,
+          unabhängig vom Mindestbetrag.
+          ExitDate ist das Austrittsdatum (YYYY-MM-DD), leer ohne Austritt.
+        type: string
+      final_settlement:
+        description: |-
+          FinalSettlement: Austritt eingetragen oder Mitglied inaktiv — der offene Betrag
+          kommt mit der Schlussabrechnung, die Schwelle spielt keine Rolle mehr.
+        type: boolean
+      fully_settled:
+        description: |-
+          FullySettled: FinalSettlement und nichts mehr offen — abgerechnet bis zum
+          Austrittsdatum (bzw. inaktiv ohne Datum, dann wird ohnehin nicht mehr abgerechnet).
+        type: boolean
+      generation_kwh:
+        type: number
+      has_data:
+        description: |-
+          HasData ist false, solange seit der letzten Rechnung keine abrechenbaren
+          Messwerte (L0–L2) eingetroffen sind.
+        type: boolean
+      last_invoice_end:
+        description: LastInvoiceEnd ist das Ende des zuletzt abgerechneten Zeitraums,
+          leer ohne Rechnung.
+        type: string
+      period_end:
+        type: string
+      period_start:
+        description: Zeitraum in Wiener Kalendertagen (YYYY-MM-DD). PeriodEnd ist
+          der Datenstand.
+        type: string
+      threshold_eur:
+        type: number
+      threshold_reached:
+        type: boolean
+    type: object
+  handler.optionalUUID:
+    properties:
+      set:
+        type: boolean
+      value:
+        type: string
     type: object
   handler.participationRequest:
     properties:
@@ -1102,7 +2114,7 @@ definitions:
       notes:
         type: string
       participation_factor:
-        description: 0.0001–100
+        description: 1–100
         type: number
       share_type:
         type: string
@@ -1112,6 +2124,185 @@ definitions:
       valid_until:
         description: YYYY-MM-DD or empty
         type: string
+    type: object
+  handler.podListApplyRequest:
+    properties:
+      meter_point_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  handler.podListApplyResultItem:
+    properties:
+      error:
+        type: string
+      meter_point_id:
+        type: string
+      success:
+        type: boolean
+    type: object
+  handler.podListFieldDiff:
+    properties:
+      applicable:
+        description: true = applied by POST .../apply; false = informational, manual
+          review only
+        type: boolean
+      field:
+        description: participation_factor | energy_direction | consent_id | generation_type
+          | registriert_seit | abgemeldet_am
+        type: string
+      label:
+        description: display text, e.g. "Teilnahmefaktor"
+        type: string
+      nb_value:
+        type: string
+      our_value:
+        type: string
+    type: object
+  handler.podListNBFreshness:
+    properties:
+      last_received_at:
+        type: string
+      netzbetreiber_id:
+        type: string
+      netzbetreiber_name:
+        type: string
+    type: object
+  handler.podListNoNBData:
+    properties:
+      member_name:
+        type: string
+      meter_point_id:
+        type: string
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.podListReconcileResponse:
+    properties:
+      has_any_data:
+        description: false = no SENDEN_ECP message stored yet for this EEG
+        type: boolean
+      mismatches:
+        items:
+          $ref: '#/definitions/handler.podListReconcileRow'
+        type: array
+      no_nb_data:
+        items:
+          $ref: '#/definitions/handler.podListNoNBData'
+        type: array
+      podlist_freshness:
+        description: |-
+          PodlistFreshness lists every Netzbetreiber currently serving an active meter point of
+          this EEG with its own last-received timestamp — one entry for EEG/GEA (single NB), one
+          per distinct NB for a BEG. Lets the admin see when ANY of them is stale or has never
+          answered, which a single overall timestamp would hide.
+        items:
+          $ref: '#/definitions/handler.podListNBFreshness'
+        type: array
+      unknown_zaehlpunkte:
+        items:
+          $ref: '#/definitions/handler.podListUnknownZP'
+        type: array
+    type: object
+  handler.podListReconcileRow:
+    properties:
+      diffs:
+        items:
+          $ref: '#/definitions/handler.podListFieldDiff'
+        type: array
+      effective_from:
+        description: YYYY-MM-DD, the NB's own effective date for this entry
+        type: string
+      member_name:
+        type: string
+      meter_point_id:
+        type: string
+      source_message_id:
+        type: string
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.podListUnknownZP:
+    properties:
+      reported_factor:
+        type: number
+      source_message_id:
+        type: string
+      zaehlpunkt:
+        type: string
+    type: object
+  handler.previewDesignRequest:
+    properties:
+      invoice_accent_color:
+        type: string
+      invoice_always_show_zaehlpunkt:
+        type: boolean
+      invoice_chart_color_community_bezug:
+        type: string
+      invoice_chart_color_community_einspeisung:
+        type: string
+      invoice_chart_color_netzbezug:
+        type: string
+      invoice_chart_color_resteinspeisung:
+        type: string
+      invoice_chart_label_bezug:
+        type: string
+      invoice_chart_label_community:
+        type: string
+      invoice_chart_label_community_bezug:
+        type: string
+      invoice_chart_label_community_einspeisung:
+        type: string
+      invoice_chart_label_einspeisung:
+        type: string
+      invoice_chart_label_netzbezug:
+        type: string
+      invoice_chart_label_resteinspeisung:
+        type: string
+      invoice_chart_title:
+        type: string
+      invoice_chart_type:
+        type: string
+      invoice_compact_ku_amount:
+        type: boolean
+      invoice_design:
+        type: string
+      invoice_energy_label_abnahme_energiegemeinschaft:
+        type: string
+      invoice_energy_label_community_verbrauch:
+        type: string
+      invoice_energy_label_gesamteinspeisung:
+        type: string
+      invoice_energy_label_gesamtverbrauch:
+        type: string
+      invoice_energy_label_netzbezug:
+        type: string
+      invoice_energy_label_resteinspeisung:
+        type: string
+      invoice_energy_label_zeitraum_bis:
+        type: string
+      invoice_energy_label_zeitraum_von:
+        type: string
+      invoice_font_family:
+        type: string
+      invoice_font_size:
+        type: integer
+      invoice_footer_mode:
+        type: string
+      invoice_footer_text:
+        type: string
+      invoice_logo_left:
+        type: boolean
+      invoice_logo_scale:
+        type: number
+      invoice_post_text:
+        type: string
+      invoice_pre_text:
+        type: string
+      invoice_row_spacing:
+        type: number
+      invoice_show_monthly_breakdown:
+        type: boolean
     type: object
   handler.publicDocumentItem:
     properties:
@@ -1128,16 +2319,36 @@ definitions:
     properties:
       billing_period:
         type: string
+      display_name:
+        type: string
       documents:
         items:
           $ref: '#/definitions/handler.publicDocumentItem'
         type: array
+      eda_netzbetreiber_id:
+        type: string
+      gemeinschaft_typ:
+        description: |-
+          GemeinschaftTyp and EdaNetzbetreiberID let the onboarding form validate a
+          Zählpunkt's Netzbetreiber client-side (see netzbetreiber.ValidateZaehlpunkt)
+          — neither value is sensitive (the Netzbetreiber ID is a public EC-Nummer).
+        type: string
       id:
         type: string
       name:
+        description: |-
+          Name is the legal name — required for the join declaration / SEPA mandate
+          text. DisplayName is the alias (falls back to Name) for everything else,
+          e.g. the page heading.
         type: string
       onboarding_contract_text:
         type: string
+      referral_enabled:
+        type: boolean
+      referral_options:
+        items:
+          type: string
+        type: array
     type: object
   handler.resendTokenRequest:
     properties:
@@ -1152,7 +2363,7 @@ definitions:
         description: YYYY-MM-DD (default empty = 9999-12-31)
         type: string
       ec_dis_model:
-        description: S or D (default "S")
+        description: deprecated/ignored — the EEG-wide eda_dis_model setting is used
         type: string
       ec_share:
         type: number
@@ -1209,6 +2420,10 @@ definitions:
         type: string
       plz:
         type: string
+      referral_source:
+        type: string
+      referral_source_note:
+        type: string
       status:
         type: string
       strasse:
@@ -1254,9 +2469,33 @@ definitions:
       zaehlpunkt:
         type: string
     type: object
+  repository.CategorizedRange:
+    properties:
+      category:
+        $ref: '#/definitions/repository.GapCategory'
+      from:
+        type: string
+      to:
+        type: string
+    type: object
+  repository.GapCategory:
+    enum:
+    - no_data
+    - l3_only
+    - partial
+    type: string
+    x-enum-varnames:
+    - GapNoData
+    - GapL3Only
+    - GapPartial
   repository.MeterPointGap:
     properties:
       abgemeldet_am:
+        type: string
+      anlagenname:
+        description: |-
+          Anlagenname is the member-given name of the Zählpunkt/plant (e.g. "PV Dach Süd"),
+          printed next to the Zählpunkt on invoices and in reports. Optional.
         type: string
       consent_id:
         description: NB-assigned ConsentId from ZUSTIMMUNG_ECON; required for CM_REV_SP
@@ -1283,9 +2522,19 @@ definitions:
         type: string
       notes:
         type: string
+      ort:
+        type: string
+      plz:
+        type: string
       registriert_seit:
         type: string
       status:
+        type: string
+      strasse:
+        description: optional, informational Standort-Adresse
+        type: string
+      umspannwerk:
+        description: optional, informational Umspannwerk of the Zählpunkt
         type: string
       verteilungsmodell:
         type: string
@@ -1930,14 +3179,20 @@ paths:
       - Buchhaltung
   /eegs/{eegID}/backup:
     get:
-      description: Exports a complete JSON snapshot of all EEG data including members,
-        meter points, tariff schedules, billing runs, invoices, participations, and
-        energy readings. The file is returned as a downloadable attachment.
+      description: 'Exports a JSON snapshot of EEG data. By default includes everything:
+        members, meter points, tariff schedules, billing runs, invoices, participations,
+        and energy readings. Pass ?sections=members,meter_points,... (comma-separated)
+        to export only a subset. The file is returned as a downloadable attachment.'
       parameters:
       - description: EEG UUID
         in: path
         name: eegID
         required: true
+        type: string
+      - description: Comma-separated list of sections to include (members,meter_points,tariff_schedules,billing_runs,invoices,participations,readings);
+          omitted = all
+        in: query
+        name: sections
         type: string
       produces:
       - application/json
@@ -1966,9 +3221,45 @@ paths:
             type: object
       security:
       - BearerAuth: []
-      summary: Export full EEG data snapshot
+      summary: Export full or partial EEG data snapshot
       tags:
       - System
+  /eegs/{eegID}/billing/camt053:
+    post:
+      consumes:
+      - multipart/form-data
+      description: Liest alle TxDtls-EndToEndIds aus dem CAMT.053. Jede EndToEndId,
+        die einer Rechnung entspricht (UUID ohne Bindestriche), wird als bezahlt markiert
+        (status=paid, paid_at=Buchungsdatum).
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: CAMT.053 XML-Datei
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: matched, not_found, already_paid
+          schema:
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: CAMT.053 Kontoauszug importieren und Rechnungen als bezahlt markieren
+      tags:
+      - Billing
   /eegs/{eegID}/billing/run:
     post:
       consumes:
@@ -2245,6 +3536,11 @@ paths:
         in: path
         name: runID
         type: string
+      - description: 'Optional: {\'
+        in: body
+        name: body
+        schema:
+          type: object
       produces:
       - application/json
       responses:
@@ -2263,6 +3559,44 @@ paths:
       security:
       - BearerAuth: []
       summary: Alle Rechnungen versenden
+      tags:
+      - Abrechnung
+  /eegs/{eegID}/billing/runs/{runID}/send-preview:
+    post:
+      consumes:
+      - application/json
+      description: Rendert Betreff und Text der Rechnungs-E-Mail für eine Rechnung
+        des Laufs inklusive optionaler Anmerkung, ohne etwas zu versenden. Ohne invoice_id
+        wird die erste versendbare Rechnung verwendet.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Abrechnungslauf-ID (UUID)
+        in: path
+        name: runID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Betreff, Text, Empfänger, Auswahlliste
+          schema:
+            type: object
+        "400":
+          description: Ungültige Eingabe
+          schema:
+            type: object
+        "404":
+          description: Lauf nicht gefunden oder keine versendbare Rechnung
+          schema:
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Vorschau der Versand-E-Mail
       tags:
       - Abrechnung
   /eegs/{eegID}/billing/runs/{runID}/zip:
@@ -2415,6 +3749,11 @@ paths:
         in: query
         name: offset
         type: integer
+      - description: Filter by Zählpunkt (substring match, extracted from the message
+          XML at ingest time)
+        in: query
+        name: zaehlpunkt
+        type: string
       produces:
       - application/json
       responses:
@@ -2491,6 +3830,43 @@ paths:
       summary: Download raw XML for an EDA message
       tags:
       - System
+  /eegs/{eegID}/eda/netzbetreiber:
+    get:
+      description: Derives the distinct set of Netzbetreiber from the EEG's currently
+        active meter points (Zählpunkt prefix). Primarily useful for BEG communities,
+        which can span multiple grid operators.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/handler.activeNetzbetreiberResponse'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List currently active Netzbetreiber
+      tags:
+      - EDA
   /eegs/{eegID}/eda/podlist:
     post:
       consumes:
@@ -2544,6 +3920,118 @@ paths:
       security:
       - BearerAuth: []
       summary: Request Zählpunktliste (EC_PODLIST)
+      tags:
+      - EDA
+  /eegs/{eegID}/eda/podlist/apply:
+    post:
+      consumes:
+      - application/json
+      description: Applies the applicable (non-informational) diffs found by GET .../podlist/reconcile
+        for the given meter points. Only meter_point_ids are accepted from the client
+        — the Netzbetreiber-reported values are always re-derived server-side from
+        stored EC_PODLIST messages, never trusted from the request body.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Meter point IDs to reconcile
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handler.podListApplyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/handler.podListApplyResultItem'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Zählpunktdaten-Abgleich übernehmen
+      tags:
+      - EDA
+  /eegs/{eegID}/eda/podlist/reconcile:
+    get:
+      description: Compares our stored meter point data (Teilnahmefaktor, Energierichtung,
+        Consent-ID, Anlagentyp, Registrierungsdaten) against the latest Netzbetreiber-reported
+        state from all stored EC_PODLIST (Zählpunktliste) responses for this EEG,
+        and returns proposed changes for review.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.podListReconcileResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Teilnahmefaktor-/Zählpunktdaten-Abgleich (EC_PODLIST)
       tags:
       - EDA
   /eegs/{eegID}/eda/poll-now:
@@ -2619,6 +4107,55 @@ paths:
       summary: List EDA processes
       tags:
       - EDA
+  /eegs/{eegID}/eda/processes/{processID}/messages:
+    get:
+      description: Returns the messages the worker matched to this EDA process (via
+        ConversationID or, for DATEN_CRMSG, Zählpunkt+period overlap), oldest first.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: EDA process UUID
+        in: path
+        name: processID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/domain.EDAMessage'
+              type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List EDA messages for a single process
+      tags:
+      - System
   /eegs/{eegID}/eda/teilnahmefaktor:
     post:
       consumes:
@@ -2800,6 +4337,98 @@ paths:
       security:
       - BearerAuth: []
       summary: Request historical meter data (CR_REQ_PT)
+      tags:
+      - EDA
+  /eegs/{eegID}/eda/zaehlerstandsgang/fehlende-daten:
+    get:
+      description: For every registration period of every Zählpunkt ever registered
+        in this EEG (meter_point_registration_periods, regardless of current member
+        status), finds contiguous date ranges lacking a full day of L1/L2 energy_readings,
+        and flags whether the Zählpunkt has an in-flight (pending/sent) CR_REQ_PT
+        process. Read-only — does not send anything.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.fehlendeDatenPreviewResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Preview missing CR_REQ_PT data across all Zählpunkte/periods
+      tags:
+      - EDA
+  /eegs/{eegID}/eda/zaehlerstandsgang/perioden:
+    get:
+      description: Returns the full Anmeldung/Abmeldung history (meter_point_registration_periods)
+        for a raw Zählpunkt string, oldest first. Used by the "Nur aktive Perioden
+        anfordern" option on CR_REQ_PT — works for any Zählpunkt (free-typed or from
+        the picker), not just ones with a local meter_points row.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Zählpunkt ID
+        in: query
+        name: zaehlpunkt
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.MeterPointRegistrationPeriod'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List registration periods for a Zählpunkt
       tags:
       - EDA
   /eegs/{eegID}/energy/members:
@@ -3120,6 +4749,75 @@ paths:
       summary: Stammdaten importieren
       tags:
       - Energiedaten
+  /eegs/{eegID}/import/stammdaten/template:
+    get:
+      description: Gibt eine leere XLSX-Datei im eegabrechnung-Importformat zurück
+        (nur Spaltenköpfe, keine Daten).
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      produces:
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      responses:
+        "200":
+          description: OK
+      security:
+      - BearerAuth: []
+      summary: Leere Stammdaten-Vorlage herunterladen
+      tags:
+      - Energiedaten
+  /eegs/{eegID}/invoice-design/preview:
+    post:
+      consumes:
+      - application/json
+      description: Renders a sample invoice PDF with fixture data using the given
+        (not necessarily saved) design parameters, and the EEG's real logo. Nothing
+        is persisted.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Design parameters to preview
+        in: body
+        name: design
+        required: true
+        schema:
+          $ref: '#/definitions/handler.previewDesignRequest'
+      produces:
+      - application/pdf
+      responses:
+        "200":
+          description: Sample PDF
+          schema:
+            type: file
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Preview invoice design
+      tags:
+      - EEGs
   /eegs/{eegID}/invoices:
     get:
       description: Gibt alle Rechnungen einer EEG zurück.
@@ -3808,6 +5506,130 @@ paths:
       summary: Download SEPA mandate PDF for a member
       tags:
       - Mitglieder
+  /eegs/{eegID}/members/{memberID}/sepa-mandat/history:
+    get:
+      description: Returns past mandate snapshots (IBAN, signature date/IP/text) archived
+        whenever the member's IBAN changed, newest first. Kept for archival/audit
+        purposes.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Member UUID
+        in: path
+        name: memberID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.SepaMandateHistoryEntry'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List archived SEPA mandate history for a member
+      tags:
+      - Mitglieder
+  /eegs/{eegID}/members/bulk-kundenkonto:
+    post:
+      consumes:
+      - application/json
+      description: Assigns sequential Kundenkonto numbers to every member of this
+        EEG without one yet (or, if member_ids is given, that subset), starting after
+        the current max and floored at kundenkonto_start. Admin only. This endpoint
+        is single-EEG-scoped; to cover several EEGs, call it once per EEG.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Optional member_ids subset
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/handler.bulkKundenkontoRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Bulk-assign Kundenkonto numbers
+      tags:
+      - Mitglieder
+  /eegs/{eegID}/members/bulk-tariff-plan:
+    post:
+      consumes:
+      - application/json
+      description: Assigns an active EEG-wide tariff plan (or null = Standardtarif)
+        to the given members, or to all members of the EEG when all=true. Admin only.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: tariff_schedule_id plus member_ids or all
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handler.bulkTariffPlanRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Bulk-assign a tariff plan
+      tags:
+      - Mitglieder
+  /eegs/{eegID}/members/next-kundenkonto:
+    get:
+      description: Returns one more than the highest existing numeric Kundenkonto
+        in this EEG, floored at the EEG's kundenkonto_start. Purely advisory (used
+        to prefill the create-member form) — not reserved, not locked.
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Suggest next Kundenkonto value
+      tags:
+      - Mitglieder
   /eegs/{eegID}/meter-points/{meterPointID}:
     delete:
       description: Permanently removes a meter point. This action is irreversible.
@@ -3954,6 +5776,117 @@ paths:
       security:
       - BearerAuth: []
       summary: Update meter point
+      tags:
+      - Zählpunkte
+  /eegs/{eegID}/meter-points/{meterPointID}/history:
+    get:
+      description: 'Returns the full Anmeldung/Abmeldung history for this meter point''s
+        Zählpunkt: confirmed periods plus the individual EDA process attempts (sent,
+        confirmed, rejected, error), oldest first.'
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Meter point UUID
+        in: path
+        name: meterPointID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.meterPointHistoryResponse'
+        "400":
+          description: Bad request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get meter point registration history
+      tags:
+      - Zählpunkte
+  /eegs/{eegID}/meter-points/{meterPointID}/readings:
+    get:
+      description: |-
+        Returns paginated energy_readings rows for one meter point, each enriched with
+        the individual OBIS-code values/quality parsed live from the matching raw EDA
+        messages (energy_readings only stores one merged "worst quality" per slot).
+      parameters:
+      - description: EEG UUID
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Meter point UUID
+        in: path
+        name: meterPointID
+        required: true
+        type: string
+      - description: Start datetime (YYYY-MM-DDTHH:MM) or date (YYYY-MM-DD), Vienna
+          time, inclusive
+        in: query
+        name: from
+        type: string
+      - description: End datetime (YYYY-MM-DDTHH:MM) or date (YYYY-MM-DD), Vienna
+          time, inclusive (a bare date is extended to end-of-day)
+        in: query
+        name: to
+        type: string
+      - description: Page size, default 100, max 500
+        in: query
+        name: limit
+        type: integer
+      - description: Page offset, default 0
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.meterPointReadingsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Meter point not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List raw energy readings for one meter point (admin debug view)
       tags:
       - Zählpunkte
   /eegs/{eegID}/onboarding:
@@ -4451,11 +6384,14 @@ paths:
     post:
       consumes:
       - multipart/form-data
-      description: 'Restores all EEG data from a previously exported JSON backup file.
-        The operation runs inside a single database transaction: existing data for
-        the EEG is deleted in FK-safe order, then all records from the backup are
-        re-inserted. The backup file must be uploaded as multipart/form-data with
-        field name ''file''. Only backup version ''1'' is supported.'
+      description: Restores EEG data from a previously exported JSON backup file.
+        Runs inside a single database transaction. Only the sections present in the
+        backup's "included" list are touched — a partial backup (e.g. Stammdaten only,
+        no readings/invoices) leaves the target EEG's other sections completely untouched
+        instead of deleting them. Legacy backup files without an "included" field
+        are treated as full backups (all sections), matching the previous behavior.
+        The backup file must be uploaded as multipart/form-data with field name 'file'.
+        Only backup version '1' is supported.
       parameters:
       - description: EEG UUID
         in: path
@@ -4471,10 +6407,10 @@ paths:
       - application/json
       responses:
         "200":
-          description: counts of restored records
+          description: 'restored: counts per restored section; skipped: sections left
+            untouched'
           schema:
-            additionalProperties:
-              type: integer
+            additionalProperties: true
             type: object
         "400":
           description: Bad Request
@@ -4713,7 +6649,9 @@ paths:
       - System
   /eegs/{eegID}/tariffs:
     get:
-      description: Gibt alle Tarifpläne (TariffSchedules) einer EEG zurück.
+      description: Gibt alle Tarifpläne (TariffSchedules) einer EEG zurück, oder —
+        wenn über die member-gescopte Route aufgerufen — nur die Individualtarife
+        eines Mitglieds.
       parameters:
       - description: EEG ID (UUID)
         in: path
@@ -4745,8 +6683,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Legt einen neuen Tarifplan für eine EEG an. Granularität: annual,
-        monthly, daily, quarter_hour (Standard: monthly).'
+      description: 'Legt einen neuen Tarifplan für eine EEG (oder, über die member-gescopte
+        Route, ein Individualtarif für ein Mitglied) an. Granularität: annual, monthly,
+        daily, quarter_hour (Standard: monthly).'
       parameters:
       - description: EEG ID (UUID)
         in: path
@@ -4853,7 +6792,8 @@ paths:
     put:
       consumes:
       - application/json
-      description: Aktualisiert Name und Granularität eines bestehenden Tarifplans.
+      description: Aktualisiert Name, Granularität und (bei Individualtarifen) die
+        Override-Felder eines bestehenden Tarifplans.
       parameters:
       - description: EEG ID (UUID)
         in: path
@@ -4893,7 +6833,8 @@ paths:
       - Tarifpläne
   /eegs/{eegID}/tariffs/{scheduleID}/activate:
     delete:
-      description: Deaktiviert den aktiven Tarifplan, ohne ihn zu löschen.
+      description: Deaktiviert einen Tarifplan, ohne ihn zu löschen. Der Standardtarif
+        und Pläne mit zugewiesenen Mitgliedern können nicht deaktiviert werden (409).
       parameters:
       - description: EEG ID (UUID)
         in: path
@@ -4926,8 +6867,9 @@ paths:
       tags:
       - Tarifpläne
     post:
-      description: Aktiviert einen Tarifplan für die EEG. Pro EEG kann nur ein Tarifplan
-        gleichzeitig aktiv sein. Gibt 409 zurück, wenn bereits ein anderer aktiv ist.
+      description: Aktiviert (gibt frei) einen Tarifplan. EEG-weite Pläne können parallel
+        aktiv sein und Mitgliedern zugewiesen werden; pro Mitglied ist nur ein Individualtarif
+        gleichzeitig aktiv.
       parameters:
       - description: EEG ID (UUID)
         in: path
@@ -4950,10 +6892,6 @@ paths:
           description: Ungültige ID
           schema:
             type: object
-        "409":
-          description: Ein anderer Tarifplan ist bereits aktiv
-          schema:
-            type: object
         "500":
           description: Interner Fehler
           schema:
@@ -4961,6 +6899,38 @@ paths:
       security:
       - BearerAuth: []
       summary: Tarifplan aktivieren
+      tags:
+      - Tarifpläne
+  /eegs/{eegID}/tariffs/{scheduleID}/default:
+    post:
+      description: Macht einen EEG-weiten Tarifplan zum Standardtarif (gilt für alle
+        Mitglieder ohne Zuweisung und ohne Individualtarif). Der Plan wird dabei aktiviert;
+        Gebühren-Overrides am Plan werden entfernt.
+      parameters:
+      - description: EEG ID (UUID)
+        in: path
+        name: eegID
+        required: true
+        type: string
+      - description: Tarifplan-ID (UUID)
+        in: path
+        name: scheduleID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'is_default: true'
+          schema:
+            type: object
+        "404":
+          description: Tarifplan nicht gefunden
+          schema:
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Standardtarif festlegen
       tags:
       - Tarifpläne
   /eegs/{eegID}/tariffs/{scheduleID}/entries:
@@ -5164,6 +7134,20 @@ paths:
       summary: Confirm email verification token
       tags:
       - Onboarding
+  /public/netzbetreiber-prefixes:
+    get:
+      description: Returns all known Zählpunkt-prefixes and historical prefix overrides,
+        for client-side Zählpunkt validation.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.netzbetreiberPrefixesResponse'
+      summary: List known Netzbetreiber prefixes
+      tags:
+      - Onboarding
   /public/onboarding/resend-token:
     post:
       consumes:
@@ -5234,6 +7218,89 @@ paths:
       summary: Get onboarding request status by magic token
       tags:
       - Onboarding
+  /public/portal/community-energy:
+    get:
+      description: Returns EEG-wide aggregated energy readings (Gesamterzeugung, Bezug
+        EEG, Restbedarf etc.), scoped to the authenticated member's own EEG. Requires
+        the EEG's portal_show_community_stats flag to be enabled; returns 403 otherwise.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, exclusive)
+        in: query
+        name: to
+        required: true
+        type: string
+      - description: 'year, quarter, month, day, or 15min (default: month)'
+        in: query
+        name: granularity
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.EnergySummaryRow'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get EEG-wide community energy summary for the portal
+      tags:
+      - Mitgliederportal
+  /public/portal/eegs:
+    get:
+      description: Returns every active EEG membership sharing the current session's
+        member email, within the same organization — the set of EEGs the member can
+        switch to.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              properties:
+                eeg_id:
+                  type: string
+                eeg_name:
+                  type: string
+              type: object
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List the EEGs reachable from the current portal session
+      tags:
+      - Mitgliederportal
   /public/portal/exchange:
     post:
       consumes:
@@ -5353,6 +7420,112 @@ paths:
       summary: Download invoice PDF
       tags:
       - Mitgliederportal
+  /public/portal/load-peaks:
+    get:
+      description: Je Verbrauchs-Zählpunkt des Mitglieds die höchste Viertelstunden-Leistung
+        (kW) jedes Wiener Kalendermonats, die Anzahl der Viertelstunden und Tage über
+        10 kW sowie die Datenabdeckung. Der laufende Monat ist enthalten (current=true).
+        404, wenn die EEG den Tab nicht zeigt.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.loadPeaksResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 'Lastspitze: Monatsspitzen der letzten 12 Monate'
+      tags:
+      - Mitgliederportal
+  /public/portal/load-peaks/detail:
+    get:
+      description: Viertelstunden-Leistung (kW) eines Verbrauchs-Zählpunkts des Mitglieds
+        für einen Wiener Kalendermonat als Tage × 96, dazu die fünf höchsten Viertelstunden.
+        Nur Monate aus der Übersicht (letzte 12). 404, wenn die EEG den Tab nicht
+        zeigt.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      - description: Verbrauchs-Zählpunkt (UUID)
+        in: query
+        name: meter_point_id
+        required: true
+        type: string
+      - description: Monat YYYY-MM
+        in: query
+        name: month
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.loadPeakDetailResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 'Lastspitze: jede Viertelstunde eines Monats'
+      tags:
+      - Mitgliederportal
+  /public/portal/logout:
+    post:
+      description: Invalidates the session token on the server. Always answers 204,
+        also for unknown or expired tokens.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+      summary: End the current portal session
+      tags:
+      - Mitgliederportal
   /public/portal/me:
     get:
       description: Returns the member record and associated EEG details for the portal
@@ -5386,14 +7559,48 @@ paths:
       summary: Get authenticated member's profile and EEG info
       tags:
       - Mitgliederportal
+  /public/portal/open-balance:
+    get:
+      description: Bruttosaldo des Mitglieds seit der letzten Rechnung bis zum letzten
+        vollständig gelieferten Tag, gerechnet wie die Abrechnung. enabled=false,
+        wenn die EEG keinen Mindestbetrag gesetzt hat.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.openBalanceResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Bisher offener Betrag seit der letzten Rechnung
+      tags:
+      - Mitgliederportal
   /public/portal/request-link:
     post:
       consumes:
       - application/json
       description: Looks up the member by email (and optionally eeg_id) and sends
         a magic login link by email. If the email is associated with multiple EEGs
-        and no eeg_id is given, returns a list of EEG choices for the user to select.
-        Always returns HTTP 200 to avoid email enumeration.
+        and no eeg_id is given, the alphabetically-first EEG is used automatically;
+        the member can switch EEGs from inside the portal afterwards. Always returns
+        HTTP 200 to avoid email enumeration.
       parameters:
       - description: Member email and optional EEG ID
         in: body
@@ -5421,6 +7628,57 @@ paths:
               type: string
             type: object
       summary: Request a magic login link for the member portal
+      tags:
+      - Mitgliederportal
+  /public/portal/switch-eeg:
+    post:
+      consumes:
+      - application/json
+      description: Issues a new session token scoped to a different EEG membership
+        sharing the current session's member email. Returns the same shape as exchange/login-password.
+      parameters:
+      - description: Portal session token
+        in: header
+        name: X-Portal-Session
+        required: true
+        type: string
+      - description: Target EEG ID
+        in: body
+        name: body
+        required: true
+        schema:
+          properties:
+            eeg_id:
+              type: string
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: session_token, member_id, eeg_id
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: eeg_id is not one of the session email's own memberships
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Switch the active EEG for the current portal session
       tags:
       - Mitgliederportal
 security:

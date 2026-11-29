@@ -81,13 +81,22 @@ func GenerateSepaMandatPDF(eeg *domain.EEG, member *domain.Member) ([]byte, erro
 	pdf.Ln(1)
 
 	name := strings.TrimSpace(member.Name1 + " " + member.Name2)
-	row("Name:", name)
+	if strings.TrimSpace(member.Kontoinhaber) != "" {
+		// Abweichender Kontoinhaber: er ist der Zahlungspflichtige, das Mitglied wird zusätzlich genannt.
+		row("Kontoinhaber:", member.AccountHolderName())
+		row("Mitglied:", name)
+	} else {
+		row("Name:", name)
+	}
 	memberAddr := buildAddress(member.Strasse, member.Plz, member.Ort)
 	if memberAddr != "" {
 		row("Adresse:", memberAddr)
 	}
 	if member.IBAN != "" {
 		row("IBAN:", member.IBAN)
+	}
+	if member.Bankname != "" {
+		row("Bank:", member.Bankname)
 	}
 	pdf.Ln(5)
 
@@ -103,12 +112,18 @@ func GenerateSepaMandatPDF(eeg *domain.EEG, member *domain.Member) ([]byte, erro
 		t := member.CreatedAt
 		signedAt = &t
 	}
-	row("Datum der Unterzeichnung:", signedAt.Format("02.01.2006 15:04:05 MST"))
-	ip := member.SepaMandateSignedIP
-	if ip == "" {
-		ip = "(nicht aufgezeichnet)"
+	if member.SepaMandateQuelle == domain.SepaMandateQuelleManuell {
+		// Von der Verwaltung erfasst (Papiermandat / Altsystem): nur das Datum ist bekannt.
+		row("Datum der Unterzeichnung:", signedAt.UTC().Format("02.01.2006"))
+		row("Erfassung:", "manuell durch die Verwaltung (z. B. Papiermandat)")
+	} else {
+		row("Datum der Unterzeichnung:", signedAt.Format("02.01.2006 15:04:05 MST"))
+		ip := member.SepaMandateSignedIP
+		if ip == "" {
+			ip = "(nicht aufgezeichnet)"
+		}
+		row("IP-Adresse:", ip)
 	}
-	row("IP-Adresse:", ip)
 	pdf.Ln(5)
 
 	// ── Contract text ─────────────────────────────────────────────────────────

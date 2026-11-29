@@ -28,7 +28,7 @@ interface OnboardingRequest {
   iban: string;
   bic: string;
   member_type: string;
-  meter_points: Array<{ zaehlpunkt: string; direction: string }>;
+  meter_points: Array<{ zaehlpunkt: string; direction: string; anlagenname?: string }>;
   contract_accepted_at?: string;
   admin_notes: string;
   converted_member_id?: string;
@@ -330,7 +330,7 @@ export default async function OnboardingAdminPage({ params, searchParams }: Prop
                           <div
                             key={i}
                             className="text-xs font-mono text-slate-600 truncate max-w-36"
-                            title={mp.zaehlpunkt}
+                            title={mp.anlagenname ? `${mp.zaehlpunkt} – ${mp.anlagenname}` : mp.zaehlpunkt}
                           >
                             {mp.zaehlpunkt || "—"}
                           </div>

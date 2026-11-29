@@ -131,6 +131,31 @@ func main() {
 		w.Write(resp)
 	})
 
+	// POST /eda/resend-factor-failed
+	// Body: {"process_ids": ["<uuid>", ...]}
+	// Sends the member mail for already failed EC_PRTFACT_CHG processes (one combined
+	// mail per member; processes with customer_notified_at set are skipped).
+	r.Post("/eda/resend-factor-failed", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProcessIDs []uuid.UUID `json:"process_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.ProcessIDs) == 0 {
+			http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+			return
+		}
+		errs := worker.ResendFactorChangeFailedEmails(r.Context(), req.ProcessIDs)
+		w.Header().Set("Content-Type", "application/json")
+		msgs := make([]string, len(errs))
+		for i, e := range errs {
+			msgs[i] = e.Error()
+		}
+		if len(errs) > 0 {
+			w.WriteHeader(http.StatusMultiStatus)
+		}
+		resp, _ := json.Marshal(map[string]any{"errors": msgs})
+		w.Write(resp)
+	})
+
 	if pontonTr != nil {
 		r.Post("/eda/inbound", pontonTr.InboundHandler())
 		log.Info("Ponton inbound HTTP handler registered at /eda/inbound")

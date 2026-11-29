@@ -438,7 +438,7 @@ Themen, die als Nächstes spannend sind und bei denen ich mich auch über Beitr�
 Das Projekt ist derzeit auf `best effort`-Basis gedacht:
 
 - Issues für reproduzierbare Bugs
-- Pull Requests für konkrete Verbesserungen
+- Pull Requests für konkrete Verbesserungen — bitte vorher [CONTRIBUTING.md](CONTRIBUTING.md) lesen (dieses Repository ist ein Spiegel; PRs werden im Hauptrepository übernommen)
 - keine garantierten Reaktionszeiten
 
 ## Lizenz

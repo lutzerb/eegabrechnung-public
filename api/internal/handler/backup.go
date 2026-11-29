@@ -577,29 +577,43 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 			if isFull {
 				_, err = tx.Exec(ctx, `INSERT INTO members
 					(id, eeg_id, mitglieds_nr, name1, name2, email, iban, strasse, plz, ort,
-					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at,
+					 titel, telefon, kontoinhaber, bankname,
+					 sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text, sepa_mandate_quelle)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
 					m.ID, targetEEGID, m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
 					m.Strasse, m.Plz, m.Ort, m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct,
 					m.Status, m.BeitrittsDatum, m.AustrittsDatum, m.CreatedAt,
+					m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname,
+					m.SepaMandateSignedAt, m.SepaMandateSignedIP, m.SepaMandateText, m.SepaMandateQuelle,
 				)
 			} else {
 				var ct pgconn.CommandTag
 				ct, err = tx.Exec(ctx, `INSERT INTO members
 					(id, eeg_id, mitglieds_nr, name1, name2, email, iban, strasse, plz, ort,
-					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+					 business_role, uid_nummer, use_vat, vat_pct, status, beitritt_datum, austritt_datum, created_at,
+					 titel, telefon, kontoinhaber, bankname,
+					 sepa_mandate_signed_at, sepa_mandate_signed_ip, sepa_mandate_text, sepa_mandate_quelle)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 					ON CONFLICT (id) DO UPDATE SET
 						eeg_id = EXCLUDED.eeg_id, mitglieds_nr = EXCLUDED.mitglieds_nr,
 						name1 = EXCLUDED.name1, name2 = EXCLUDED.name2, email = EXCLUDED.email,
 						iban = EXCLUDED.iban, strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort,
 						business_role = EXCLUDED.business_role, uid_nummer = EXCLUDED.uid_nummer,
 						use_vat = EXCLUDED.use_vat, vat_pct = EXCLUDED.vat_pct, status = EXCLUDED.status,
-						beitritt_datum = EXCLUDED.beitritt_datum, austritt_datum = EXCLUDED.austritt_datum
+						beitritt_datum = EXCLUDED.beitritt_datum, austritt_datum = EXCLUDED.austritt_datum,
+						titel = EXCLUDED.titel, telefon = EXCLUDED.telefon,
+						kontoinhaber = EXCLUDED.kontoinhaber, bankname = EXCLUDED.bankname,
+						sepa_mandate_signed_at = EXCLUDED.sepa_mandate_signed_at,
+						sepa_mandate_signed_ip = EXCLUDED.sepa_mandate_signed_ip,
+						sepa_mandate_text = EXCLUDED.sepa_mandate_text,
+						sepa_mandate_quelle = EXCLUDED.sepa_mandate_quelle
 					WHERE members.eeg_id = EXCLUDED.eeg_id`,
 					m.ID, targetEEGID, m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN,
 					m.Strasse, m.Plz, m.Ort, m.BusinessRole, m.UidNummer, m.UseVat, m.VatPct,
 					m.Status, m.BeitrittsDatum, m.AustrittsDatum, m.CreatedAt,
+					m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname,
+					m.SepaMandateSignedAt, m.SepaMandateSignedIP, m.SepaMandateText, m.SepaMandateQuelle,
 				)
 				if err == nil && ct.RowsAffected() == 0 {
 					err = errForeignRow
@@ -626,28 +640,29 @@ func (h *BackupHandler) restoreInTx(ctx context.Context, targetEEGID, backupEEGI
 			if isFull {
 				_, err = tx.Exec(ctx, `INSERT INTO meter_points
 					(id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell,
-					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort, umspannwerk, anlagenname)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 					mp.ID, mp.MemberID, targetEEGID, mp.Zaehlpunkt, mp.Energierichtung,
 					mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.CreatedAt,
-					mp.Strasse, mp.Plz, mp.Ort,
+					mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 				)
 			} else {
 				var ct pgconn.CommandTag
 				ct, err = tx.Exec(ctx, `INSERT INTO meter_points
 					(id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell,
-					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+					 zugeteilte_menge_pct, status, registriert_seit, created_at, strasse, plz, ort, umspannwerk, anlagenname)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 					ON CONFLICT (id) DO UPDATE SET
 						member_id = EXCLUDED.member_id, eeg_id = EXCLUDED.eeg_id, zaehlpunkt = EXCLUDED.zaehlpunkt,
 						energierichtung = EXCLUDED.energierichtung, verteilungsmodell = EXCLUDED.verteilungsmodell,
 						zugeteilte_menge_pct = EXCLUDED.zugeteilte_menge_pct, status = EXCLUDED.status,
 						registriert_seit = EXCLUDED.registriert_seit,
-						strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort
+						strasse = EXCLUDED.strasse, plz = EXCLUDED.plz, ort = EXCLUDED.ort,
+						umspannwerk = EXCLUDED.umspannwerk, anlagenname = EXCLUDED.anlagenname
 					WHERE meter_points.eeg_id = EXCLUDED.eeg_id`,
 					mp.ID, mp.MemberID, targetEEGID, mp.Zaehlpunkt, mp.Energierichtung,
 					mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.CreatedAt,
-					mp.Strasse, mp.Plz, mp.Ort,
+					mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 				)
 				if err == nil && ct.RowsAffected() == 0 {
 					err = errForeignRow

@@ -91,3 +91,31 @@ func TestChecksumStable(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestValidateMemberExtraFields(t *testing.T) {
+	base := func() MemberUpsert {
+		return MemberUpsert{ExternalID: "e", Name1: "A", Zaehlpunkte: []MeterPointUpsert{
+			{Zaehlpunkt: zp1, Energierichtung: "CONSUMPTION", RegistriertSeit: "2026-01-01"}}}
+	}
+	// fehlend = nil (unverändert), nicht ""
+	p, errs := validateMember(base(), "")
+	if len(errs) > 0 || p.Titel != nil || p.Kontoinhaber != nil || p.mpDates[0].Anlagenname != nil {
+		t.Fatalf("omitted fields must stay nil: %v %+v", errs, p)
+	}
+	// "" = leeren, Werte werden bereinigt
+	m := base()
+	m.Titel, m.Kontoinhaber = strPtr(""), strPtr("  Muster\r\n GmbH ")
+	m.Zaehlpunkte[0].Anlagenname = strPtr("PV Dach")
+	p, errs = validateMember(m, "")
+	if len(errs) > 0 || *p.Titel != "" || strings.ContainsAny(*p.Kontoinhaber, "\r\n") || *p.mpDates[0].Anlagenname != "PV Dach" {
+		t.Fatalf("clean failed: %v %+v", errs, p)
+	}
+	// Grenzen
+	m = base()
+	m.Kontoinhaber = strPtr(strings.Repeat("x", 71))
+	m.Zaehlpunkte[0].Anlagenname = strPtr(strings.Repeat("x", 61))
+	_, errs = validateMember(m, "")
+	if f := errFields(errs); !strings.Contains(f, "kontoinhaber") || !strings.Contains(f, "zaehlpunkte[0].anlagenname") {
+		t.Fatalf("limits not enforced: %s", f)
+	}
+}

@@ -27,6 +27,8 @@ type meterPointView struct {
 	Plz             string  `json:"plz"`
 	Ort             string  `json:"ort"`
 	Notizen         string  `json:"notizen"`
+	Umspannwerk     string  `json:"umspannwerk"`
+	Anlagenname     string  `json:"anlagenname"`
 }
 
 type memberView struct {
@@ -36,7 +38,11 @@ type memberView struct {
 	Kundenkonto         string               `json:"kundenkonto"`
 	Name1               string               `json:"name1"`
 	Name2               string               `json:"name2"`
+	Titel               string               `json:"titel"`
 	Email               string               `json:"email"`
+	Telefon             string               `json:"telefon"`
+	Kontoinhaber        string               `json:"kontoinhaber"`
+	Bankname            string               `json:"bankname"`
 	Strasse             string               `json:"strasse"`
 	Plz                 string               `json:"plz"`
 	Ort                 string               `json:"ort"`
@@ -136,7 +142,8 @@ func (d *Deps) loadViewContext(ctx context.Context, eegID uuid.UUID) (*viewConte
 func toMemberView(m domain.Member, vc *viewContext) memberView {
 	v := memberView{
 		ID: m.ID.String(), ExternalID: vc.extIDs[m.ID], MitgliedsNr: m.MitgliedsNr, Kundenkonto: m.Kundenkonto,
-		Name1: m.Name1, Name2: m.Name2, Email: m.Email, Strasse: m.Strasse, Plz: m.Plz, Ort: m.Ort, IBAN: m.IBAN,
+		Name1: m.Name1, Name2: m.Name2, Titel: m.Titel, Telefon: m.Telefon, Kontoinhaber: m.Kontoinhaber, Bankname: m.Bankname,
+		Email: m.Email, Strasse: m.Strasse, Plz: m.Plz, Ort: m.Ort, IBAN: m.IBAN,
 		BusinessRole: m.BusinessRole, UidNummer: m.UidNummer, Status: m.Status,
 		BeitrittDatum: dateStr(m.BeitrittsDatum), AustrittDatum: dateStr(m.AustrittsDatum),
 		Zaehlpunkte: []meterPointView{},
@@ -159,6 +166,7 @@ func toMemberView(m domain.Member, vc *viewContext) memberView {
 			ID: mp.ID.String(), Zaehlpunkt: mp.Zaehlpunkt, Energierichtung: mp.Energierichtung, Erzeugungsart: mp.GenerationType,
 			RegistriertSeit: dateStr(mp.RegistriertSeit), AbgemeldetAm: dateStr(mp.AbgemeldetAm),
 			Strasse: mp.Strasse, Plz: mp.Plz, Ort: mp.Ort, Notizen: mp.Notes,
+			Umspannwerk: mp.Umspannwerk, Anlagenname: mp.Anlagenname,
 		})
 	}
 	v.MitgliedsTyp = memberType(mps)

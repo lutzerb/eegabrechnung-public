@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lutzerb/eegabrechnung/internal/eda/responsecodes"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 	_ "time/tzdata"
 
 	"github.com/go-chi/chi/v5"
@@ -801,9 +803,52 @@ func (h *MemberPortalHandler) GetInvoicePDF(w http.ResponseWriter, r *http.Reque
 type portalMeterPoint struct {
 	ID                  uuid.UUID `json:"id"`
 	Zaehlpunkt          string    `json:"zaehlpunkt"`
+	Anlagenname         string    `json:"anlagenname,omitempty"`
 	Direction           string    `json:"direction"`
 	Status              string    `json:"status"`
 	ParticipationFactor float64   `json:"participation_factor"`
+	// FactorChange is the state of the latest requested Teilnahmefaktor-Änderung;
+	// only filled by GetMeterPoints (member portal), nil when nothing is relevant.
+	FactorChange *portalFactorChange `json:"factor_change,omitempty"`
+}
+
+// portalFactorChange describes a requested Teilnahmefaktor-Änderung for the member portal.
+// Status: "in_progress" (not yet answered by the Netzbetreiber), "failed" (rejected or
+// error — the factor stays unchanged) or "completed" (confirmed, shown for a few days).
+type portalFactorChange struct {
+	Status          string     `json:"status"`
+	RequestedFactor *float64   `json:"requested_factor,omitempty"`
+	RequestedAt     time.Time  `json:"requested_at"`
+	ValidFrom       *time.Time `json:"valid_from,omitempty"`
+	Reasons         []string   `json:"reasons,omitempty"`
+}
+
+// portalFactorChangeFor maps an EC_PRTFACT_CHG process to what the member should see,
+// or nil if it is no longer relevant (failed > 30 days ago, completed > 7 days ago).
+func portalFactorChangeFor(p domain.EDAProcess, now time.Time) *portalFactorChange {
+	fc := &portalFactorChange{RequestedFactor: p.ParticipationFactor, RequestedAt: p.InitiatedAt, ValidFrom: p.ValidFrom}
+	switch p.Status {
+	case "error", "rejected":
+		if now.Sub(p.InitiatedAt) > 30*24*time.Hour {
+			return nil
+		}
+		fc.Status = "failed"
+		for _, c := range responsecodes.Parse(p.ErrorMsg) {
+			fc.Reasons = append(fc.Reasons, c.Label)
+		}
+	case "completed":
+		at := p.InitiatedAt
+		if p.CompletedAt != nil {
+			at = *p.CompletedAt
+		}
+		if now.Sub(at) > 7*24*time.Hour {
+			return nil
+		}
+		fc.Status = "completed"
+	default: // pending, sent, first_confirmed, confirmed
+		fc.Status = "in_progress"
+	}
+	return fc
 }
 
 // GetReferral handles GET /api/v1/public/portal/referral
@@ -856,6 +901,22 @@ func (h *MemberPortalHandler) GetMeterPoints(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "query error", http.StatusInternalServerError)
 		return
 	}
+	// Status of requested Teilnahmefaktor-Änderungen; best effort — the list itself
+	// must still work if this lookup fails.
+	zps := make([]string, 0, len(result))
+	for _, mp := range result {
+		zps = append(zps, mp.Zaehlpunkt)
+	}
+	if procs, err := h.edaProcRepo.LatestFactorChangesByZaehlpunkt(r.Context(), eegID, zps); err != nil {
+		slog.Warn("portal: factor change status lookup failed", "error", err)
+	} else {
+		now := time.Now()
+		for i := range result {
+			if p, ok := procs[result[i].Zaehlpunkt]; ok {
+				result[i].FactorChange = portalFactorChangeFor(p, now)
+			}
+		}
+	}
 	jsonOK(w, result)
 }
 
@@ -876,12 +937,61 @@ func (h *MemberPortalHandler) memberMeterPoints(ctx context.Context, memberID, e
 		result = append(result, portalMeterPoint{
 			ID:                  mp.ID,
 			Zaehlpunkt:          mp.Zaehlpunkt,
+			Anlagenname:         mp.Anlagenname,
 			Direction:           mp.Energierichtung,
 			Status:              mp.Status,
 			ParticipationFactor: factor,
 		})
 	}
 	return result, nil
+}
+
+// ChangeMeterPointName handles POST /api/v1/public/portal/meter-point-name
+// Body: {"meter_point_id": "<uuid>", "anlagenname": "PV Dach Süd"}
+// Lets a member name (or rename) one of their own Zählpunkte; "" removes the name.
+// The name is printed next to the Zählpunkt on invoices and in reports.
+func (h *MemberPortalHandler) ChangeMeterPointName(w http.ResponseWriter, r *http.Request) {
+	memberID, _, ok := h.portalAuth(r)
+	if !ok {
+		jsonError(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		MeterPointID uuid.UUID `json:"meter_point_id"`
+		Anlagenname  string    `json:"anlagenname"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	name := cleanText(req.Anlagenname)
+	if utf8.RuneCountInString(name) > maxAnlagennameLen {
+		jsonError(w, fmt.Sprintf("Der Name darf höchstens %d Zeichen lang sein", maxAnlagennameLen), http.StatusBadRequest)
+		return
+	}
+
+	// Only the member's own meter points (same check as ChangeParticipationFactor).
+	mps, err := h.meterPointRepo.ListByMember(r.Context(), memberID)
+	if err != nil {
+		jsonError(w, "query error", http.StatusInternalServerError)
+		return
+	}
+	found := false
+	for _, mp := range mps {
+		if mp.ID == req.MeterPointID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		jsonError(w, "Zählpunkt nicht gefunden", http.StatusNotFound)
+		return
+	}
+	if err := h.meterPointRepo.UpdateAnlagenname(r.Context(), req.MeterPointID, name); err != nil {
+		jsonError(w, "Speichern fehlgeschlagen", http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, map[string]string{"anlagenname": name})
 }
 
 // ChangeParticipationFactor handles POST /api/v1/public/portal/change-factor

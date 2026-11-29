@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -202,6 +203,20 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Validate the optional extra columns of ALL rows first: the import below is not
+	// transactional, so a bad row must not leave a half-imported file behind.
+	mandateDates := map[string]*time.Time{}
+	for i, row := range rows {
+		if msg := validateStammdatenExtras(row); msg != "" {
+			jsonError(w, fmt.Sprintf("Zeile %d (Mitglied %s, Zählpunkt %s): %s", i+2, row.MitgliedsNr, row.Zaehlpunkt, msg), http.StatusBadRequest)
+			return
+		}
+		if row.SepaMandatDatum != "" {
+			d := parseRegistriertSeit(row.SepaMandatDatum)
+			mandateDates[row.MitgliedsNr] = mandateNoon(*d)
+		}
+	}
+
 	memberCount := 0
 	meterCount := 0
 	processedMembers := map[string]uuid.UUID{}
@@ -230,6 +245,13 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 				jsonError(w, "failed to upsert member: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
+			if err := h.memberRepo.ApplyImportExtras(r.Context(), m.ID,
+				cleanText(row.Titel), cleanText(row.Telefon), cleanText(row.Kontoinhaber), cleanText(row.Bankname),
+				mandateDates[row.MitgliedsNr]); err != nil {
+				slog.Error("failed to apply member extras", "mitglieds_nr", row.MitgliedsNr, "error", err)
+				jsonError(w, "failed to apply member extras: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 			memberID = m.ID
 			processedMembers[row.MitgliedsNr] = memberID
 			memberCount++
@@ -246,6 +268,8 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 			Strasse:             row.MPStrasse,
 			Plz:                 row.MPPlz,
 			Ort:                 row.MPOrt,
+			Umspannwerk:         cleanText(row.MPUmspannwerk),
+			Anlagenname:         cleanText(row.MPAnlagenname),
 		}
 		if row.Verteilungsmodell == "" {
 			mp.Verteilungsmodell = "DYNAMIC"
@@ -540,6 +564,38 @@ func (h *ImportHandler) GetCoverage(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, resp)
 }
 
+// mandateNoon stores a calendar date at 12:00 UTC (same calendar day in UTC and Vienna),
+// like the manual mandate date of the member form.
+func mandateNoon(d time.Time) *time.Time {
+	t := time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, time.UTC)
+	return &t
+}
+
+// validateStammdatenExtras checks the optional extra columns of one Stammdaten row.
+// Returns "" if fine.
+func validateStammdatenExtras(row domain.StammdatenRow) string {
+	switch {
+	case utf8.RuneCountInString(cleanText(row.Kontoinhaber)) > maxKontoinhaberLen:
+		return fmt.Sprintf("Kontoinhaber: höchstens %d Zeichen", maxKontoinhaberLen)
+	case utf8.RuneCountInString(cleanText(row.Titel)) > maxMemberExtraLen,
+		utf8.RuneCountInString(cleanText(row.Telefon)) > maxMemberExtraLen,
+		utf8.RuneCountInString(cleanText(row.Bankname)) > maxMemberExtraLen:
+		return fmt.Sprintf("Titel/Telefon/Bankname: höchstens %d Zeichen", maxMemberExtraLen)
+	case utf8.RuneCountInString(cleanText(row.MPAnlagenname)) > maxAnlagennameLen:
+		return fmt.Sprintf("Anlagenname: höchstens %d Zeichen", maxAnlagennameLen)
+	}
+	if row.SepaMandatDatum != "" {
+		d := parseRegistriertSeit(row.SepaMandatDatum)
+		if d == nil {
+			return "SEPA-Mandat vom: Datum nicht lesbar (erwartet JJJJ-MM-TT oder TT.MM.JJJJ)"
+		}
+		if mandateNoon(*d).After(time.Now().Add(24 * time.Hour)) {
+			return "SEPA-Mandat vom: Datum liegt in der Zukunft"
+		}
+	}
+	return ""
+}
+
 func parseRegistriertSeit(s string) *time.Time {
 	s = strings.TrimSpace(s)
 	formats := []string{"2.1.2006", "1.1.2006", "2006-01-02", "01.01.2006"}
@@ -570,15 +626,16 @@ func (h *ImportHandler) StammdatenTemplate(w http.ResponseWriter, r *http.Reques
 	headers1 := []string{
 		"Mitglieds-Nr", "Name1", "Name2", "E-Mail", "IBAN", "Geschäftsrolle",
 		"Straße", "PLZ", "Ort", "UID-Nr", "Status",
+		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom",
 	}
 	for i, h := range headers1 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		f.SetCellValue(sheet1, cell, h)
 	}
 	memberExamples := [][]any{
-		{"001", "Max", "Mustermann", "max.mustermann@beispiel.at", "AT12 3456 7890 1234 5678", "privat", "Musterstraße 1/5", "2700", "Wiener Neustadt", "", "ACTIVE"},
-		{"002", "Sonnenkraft", "GmbH", "office@sonnenkraft.at", "AT98 7654 3210 9876 5432", "unternehmen", "Industriestraße 3", "2700", "Wiener Neustadt", "ATU12345678", "ACTIVE"},
-		{"003", "Maria", "Beispiel", "maria.beispiel@gmail.com", "AT56 1234 5678 9012 3456", "privat", "Gartenweg 12", "2721", "Bad Fischau-Brunn", "", "ACTIVE"},
+		{"001", "Max", "Mustermann", "max.mustermann@beispiel.at", "AT12 3456 7890 1234 5678", "privat", "Musterstraße 1/5", "2700", "Wiener Neustadt", "", "ACTIVE", "DI", "+43 660 1234567", "", "Raiffeisenbank", "2025-05-01"},
+		{"002", "Sonnenkraft", "GmbH", "office@sonnenkraft.at", "AT98 7654 3210 9876 5432", "unternehmen", "Industriestraße 3", "2700", "Wiener Neustadt", "ATU12345678", "ACTIVE", "", "", "", "", ""},
+		{"003", "Maria", "Beispiel", "maria.beispiel@gmail.com", "AT56 1234 5678 9012 3456", "privat", "Gartenweg 12", "2721", "Bad Fischau-Brunn", "", "ACTIVE", "", "", "Partner Beispiel", "", ""},
 	}
 	for row, vals := range memberExamples {
 		for col, v := range vals {
@@ -593,6 +650,7 @@ func (h *ImportHandler) StammdatenTemplate(w http.ResponseWriter, r *http.Reques
 	headers2 := []string{
 		"Mitglieds-Nr", "Zählpunkt", "Energierichtung", "Verteilungsmodell",
 		"Zuteilung %", "Status", "Registriert seit",
+		"Zählpunkt-Straße", "Zählpunkt-PLZ", "Zählpunkt-Ort", "Umspannwerk", "Anlagenname",
 	}
 	for i, h := range headers2 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
@@ -600,12 +658,12 @@ func (h *ImportHandler) StammdatenTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	zpExamples := [][]any{
 		// 001: reiner Verbraucher
-		{"001", "AT0020000000000000000000100123456", "CONSUMPTION", "DYNAMIC", 100, "ACTIVE", "2026-01-01"},
+		{"001", "AT0020000000000000000000100123456", "CONSUMPTION", "DYNAMIC", 100, "ACTIVE", "2026-01-01", "", "", "", "", ""},
 		// 002: Prosumer — Verbrauch + Einspeisung
-		{"002", "AT0020000000000000000000100234567", "CONSUMPTION", "DYNAMIC", 100, "ACTIVE", "2026-01-01"},
-		{"002", "AT0020000000000000000000100345678", "GENERATION", "DYNAMIC", 100, "ACTIVE", "2026-01-01"},
+		{"002", "AT0020000000000000000000100234567", "CONSUMPTION", "DYNAMIC", 100, "ACTIVE", "2026-01-01", "", "", "", "", ""},
+		{"002", "AT0020000000000000000000100345678", "GENERATION", "DYNAMIC", 100, "ACTIVE", "2026-01-01", "", "", "", "Umspannwerk Wiener Neustadt", "PV Dach Süd"},
 		// 003: reiner Erzeuger
-		{"003", "AT0020000000000000000000100456789", "GENERATION", "DYNAMIC", 100, "ACTIVE", "2026-03-15"},
+		{"003", "AT0020000000000000000000100456789", "GENERATION", "DYNAMIC", 100, "ACTIVE", "2026-03-15", "", "", "", "", ""},
 	}
 	for row, vals := range zpExamples {
 		for col, v := range vals {

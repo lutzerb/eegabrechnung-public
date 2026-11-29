@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 	_ "time/tzdata" // embed IANA timezone database (required in Alpine containers)
 
 	"github.com/go-chi/chi/v5"
@@ -81,6 +83,87 @@ type memberRequest struct {
 	// TariffScheduleID: EEG-wide tariff plan assigned to the member. Omitted = unchanged
 	// (Update) / Standardtarif (Create); null or "" = back to the Standardtarif.
 	TariffScheduleID optionalUUID `json:"tariff_schedule_id"`
+	// Optional informational fields. Pointers: omitted = unchanged on update, "" = clear.
+	Titel        *string `json:"titel"`
+	Telefon      *string `json:"telefon"`
+	Kontoinhaber *string `json:"kontoinhaber"` // empty = member's own name is the account holder
+	Bankname     *string `json:"bankname"`
+	// SepaMandatDatum: signature date of the SEPA mandate entered by an admin
+	// (YYYY-MM-DD, e.g. paper mandate or taken over from a previous system).
+	// Omitted or unchanged = keep the stored mandate; "" = remove the date.
+	SepaMandatDatum *string `json:"sepa_mandat_datum"`
+}
+
+// Length limits of the optional informational member fields. Kontoinhaber ends up as
+// <Nm> in pain.008/pain.001, where the SEPA schema allows at most 70 characters
+// (a longer name makes the bank reject the whole file).
+const (
+	maxKontoinhaberLen = 70
+	maxMemberExtraLen  = 100
+)
+
+// validateExtraFields returns an error message for too long optional fields, "" if fine.
+func (r *memberRequest) validateExtraFields() string {
+	check := func(name string, p *string, max int) string {
+		if p != nil && utf8.RuneCountInString(cleanText(*p)) > max {
+			return fmt.Sprintf("%s: höchstens %d Zeichen", name, max)
+		}
+		return ""
+	}
+	for _, m := range []string{
+		check("kontoinhaber", r.Kontoinhaber, maxKontoinhaberLen),
+		check("titel", r.Titel, maxMemberExtraLen),
+		check("telefon", r.Telefon, maxMemberExtraLen),
+		check("bankname", r.Bankname, maxMemberExtraLen),
+	} {
+		if m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// mandateDateString renders a stored mandate timestamp as the YYYY-MM-DD value the
+// admin form shows (UTC date, same as the ISO string the frontend slices).
+func mandateDateString(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
+// parseManualMandateDate parses an admin-entered mandate date. It is stored at 12:00 UTC
+// so the calendar date is the same in UTC and Europe/Vienna (pain.008 DtOfSgntr, PDF).
+// Returns nil for "". Dates in the future are rejected.
+func parseManualMandateDate(s string) (*time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	d, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return nil, fmt.Errorf("invalid sepa_mandat_datum: use YYYY-MM-DD")
+	}
+	t := time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, time.UTC)
+	if t.After(time.Now().Add(24 * time.Hour)) {
+		return nil, fmt.Errorf("sepa_mandat_datum darf nicht in der Zukunft liegen")
+	}
+	return &t, nil
+}
+
+// strVal returns the cleaned value of an optional string field ("" when omitted).
+func strVal(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return cleanText(*p)
+}
+
+// applyOptionalText overwrites *dst with the cleaned value of p unless p was omitted.
+func applyOptionalText(dst *string, p *string) {
+	if p != nil {
+		*dst = cleanText(*p)
+	}
 }
 
 // optionalUUID distinguishes an omitted JSON field (Set=false) from an explicit null/"" (Set=true, Value=nil).
@@ -167,6 +250,10 @@ func (h *MemberHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	if msg := req.validateExtraFields(); msg != "" {
+		jsonError(w, msg, http.StatusBadRequest)
+		return
+	}
 	if req.Name1 == "" {
 		jsonError(w, "name1 is required", http.StatusBadRequest)
 		return
@@ -202,6 +289,15 @@ func (h *MemberHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var manualMandate *time.Time
+	if req.SepaMandatDatum != nil {
+		manualMandate, err = parseManualMandateDate(*req.SepaMandatDatum)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	status := req.Status
 	if status == "" {
 		status = "ACTIVE"
@@ -225,6 +321,10 @@ func (h *MemberHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 		BeitrittsDatum: beitrittsDatum,
 		AustrittsDatum: austrittsDatum,
 		TariffScheduleID: req.TariffScheduleID.Value,
+		Titel:            strVal(req.Titel),
+		Telefon:          strVal(req.Telefon),
+		Kontoinhaber:     strVal(req.Kontoinhaber),
+		Bankname:         strVal(req.Bankname),
 	}
 	if err := h.memberRepo.Create(ctx, m); err != nil {
 		if isUniqueViolation(err) {
@@ -233,6 +333,14 @@ func (h *MemberHandler) CreateMember(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonError(w, "failed to create member", http.StatusInternalServerError)
 		return
+	}
+	if manualMandate != nil {
+		if err := h.memberRepo.SetManualMandateDate(ctx, m.ID, manualMandate); err != nil {
+			jsonError(w, "failed to set mandate date", http.StatusInternalServerError)
+			return
+		}
+		m.SepaMandateSignedAt = manualMandate
+		m.SepaMandateQuelle = domain.SepaMandateQuelleManuell
 	}
 	w.WriteHeader(http.StatusCreated)
 	jsonOK(w, m)
@@ -338,11 +446,28 @@ func (h *MemberHandler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	if msg := req.validateExtraFields(); msg != "" {
+		jsonError(w, msg, http.StatusBadRequest)
+		return
+	}
 
 	if req.TariffScheduleID.Set {
 		if !h.validateTariffAssignment(w, r, eeg.ID, req.TariffScheduleID.Value) {
 			return
 		}
+	}
+
+	// Admin-entered mandate date: only applied when it differs from the stored one, so
+	// re-saving the edit form never turns an online-confirmed mandate into a manual one.
+	mandateDateChanged := false
+	var manualMandate *time.Time
+	if req.SepaMandatDatum != nil && strings.TrimSpace(*req.SepaMandatDatum) != mandateDateString(existing.SepaMandateSignedAt) {
+		manualMandate, err = parseManualMandateDate(*req.SepaMandatDatum)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mandateDateChanged = true
 	}
 
 	// IBAN changed by an admin (not via the member's own portal confirmation): archive the
@@ -381,6 +506,10 @@ func (h *MemberHandler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 	if req.Status != "" {
 		existing.Status = req.Status
 	}
+	applyOptionalText(&existing.Titel, req.Titel)
+	applyOptionalText(&existing.Telefon, req.Telefon)
+	applyOptionalText(&existing.Kontoinhaber, req.Kontoinhaber)
+	applyOptionalText(&existing.Bankname, req.Bankname)
 
 	// Parse optional date fields (empty string = clear the date)
 	beitrittsDatum, err := parseDateField(req.BeitrittsDatum)
@@ -415,6 +544,20 @@ func (h *MemberHandler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		existing.SepaMandateSignedAt = nil
 		existing.SepaMandateSignedIP = ""
 		existing.SepaMandateText = ""
+		existing.SepaMandateQuelle = ""
+	}
+	if mandateDateChanged {
+		if err := h.memberRepo.SetManualMandateDate(r.Context(), existing.ID, manualMandate); err != nil {
+			jsonError(w, "failed to set mandate date", http.StatusInternalServerError)
+			return
+		}
+		existing.SepaMandateSignedAt = manualMandate
+		existing.SepaMandateSignedIP = ""
+		existing.SepaMandateText = ""
+		existing.SepaMandateQuelle = ""
+		if manualMandate != nil {
+			existing.SepaMandateQuelle = domain.SepaMandateQuelleManuell
+		}
 	}
 	jsonOK(w, existing)
 }

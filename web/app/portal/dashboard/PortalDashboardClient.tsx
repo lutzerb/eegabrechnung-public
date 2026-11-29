@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { resolveExtensionTab, type PortalExtensionTab } from "@/lib/portal-extensions";
 import { eegDisplayName } from "@/lib/eeg-display-name";
 import { buildPortalChartData, chartDecimals } from "@/lib/portal-energy-chart";
@@ -115,6 +116,16 @@ interface MeterPoint {
   direction: string;
   status: string;
   participation_factor: number;
+  anlagenname?: string;
+  factor_change?: FactorChange;
+}
+
+interface FactorChange {
+  status: "in_progress" | "failed" | "completed";
+  requested_factor?: number;
+  requested_at: string;
+  valid_from?: string;
+  reasons?: string[];
 }
 
 interface ReferralInfo {
@@ -186,7 +197,14 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
   const [changingFactor, setChangingFactor] = useState<string | null>(null);
+  // Zählpunkt-Namen (Selbstbedienung): lokal gespeicherte Änderungen überschreiben die Props
+  const [mpNames, setMpNames] = useState<Record<string, string>>({});
+  const [editingNameId, setEditingNameId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [nameSaving, setNameSaving] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [newFactor, setNewFactor] = useState<string>("");
+  const router = useRouter();
   const [factorError, setFactorError] = useState<string | null>(null);
   const [factorSuccess, setFactorSuccess] = useState<string | null>(null);
   const [factorSubmitting, setFactorSubmitting] = useState(false);
@@ -311,6 +329,29 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
     window.location.href = "/portal";
   }
 
+  async function handleSaveMeterPointName(meterPointId: string) {
+    setNameSaving(true);
+    setNameError(null);
+    try {
+      const res = await fetch("/api/portal/meter-point-name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meter_point_id: meterPointId, anlagenname: nameDraft.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNameError((data as { error?: string }).error || "Speichern fehlgeschlagen.");
+      } else {
+        setMpNames((prev) => ({ ...prev, [meterPointId]: (data as { anlagenname?: string }).anlagenname ?? nameDraft.trim() }));
+        setEditingNameId(null);
+      }
+    } catch {
+      setNameError("Netzwerkfehler. Bitte versuchen Sie es erneut.");
+    } finally {
+      setNameSaving(false);
+    }
+  }
+
   async function handleChangeFactor(zaehlpunkt: string) {
     const factor = parseFloat(newFactor);
     if (isNaN(factor) || factor < 1 || factor > 100) {
@@ -333,6 +374,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
         setFactorSuccess(`Änderungsantrag eingereicht. Der neue Teilnahmefaktor von ${factor}% wird ab morgen aktiv, sobald der Netzbetreiber bestätigt.`);
         setChangingFactor(null);
         setNewFactor("");
+        router.refresh(); // Status des Antrags aus der API nachladen
       }
     } catch {
       setFactorError("Netzwerkfehler. Bitte versuchen Sie es erneut.");
@@ -847,12 +889,74 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <p className="font-mono text-sm font-medium text-slate-900">{mp.zaehlpunkt}</p>
+                      {editingNameId === mp.id ? (
+                        <div className="mt-1">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={nameDraft}
+                              onChange={(e) => setNameDraft(e.target.value)}
+                              placeholder={mp.direction === "GENERATION" ? "z. B. PV Dach Süd" : "z. B. Haushalt, Wärmepumpe"}
+                              className="w-56 px-2 py-1 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                            <button
+                              onClick={() => handleSaveMeterPointName(mp.id)}
+                              disabled={nameSaving}
+                              className="px-3 py-1 bg-blue-600 text-white text-xs font-medium rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                            >
+                              {nameSaving ? "Speichert…" : "Speichern"}
+                            </button>
+                            <button
+                              onClick={() => { setEditingNameId(null); setNameError(null); }}
+                              className="px-2 py-1 text-xs text-slate-500 hover:text-slate-700"
+                            >
+                              Abbrechen
+                            </button>
+                          </div>
+                          {nameError && <p className="mt-1 text-xs text-red-600">{nameError}</p>}
+                          <p className="mt-1 text-xs text-slate-400">Erscheint auf Ihren Rechnungen neben der Zählpunktnummer.</p>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-slate-700">
+                          {(mpNames[mp.id] ?? mp.anlagenname) || <span className="text-slate-400">Kein Name vergeben</span>}
+                          <button
+                            onClick={() => { setEditingNameId(mp.id); setNameDraft(mpNames[mp.id] ?? mp.anlagenname ?? ""); setNameError(null); }}
+                            className="ml-2 text-xs text-blue-600 hover:text-blue-800"
+                          >
+                            {(mpNames[mp.id] ?? mp.anlagenname) ? "Name ändern" : "Name vergeben"}
+                          </button>
+                        </p>
+                      )}
                       <p className="text-xs text-slate-500 mt-0.5">
                         {mp.direction === "GENERATION" ? "Einspeisung" : "Verbrauch"} &middot; Status: {mp.status}
                       </p>
                       <p className="text-sm text-slate-700 mt-2">
                         Aktueller Teilnahmefaktor: <strong>{mp.participation_factor}%</strong>
                       </p>
+                      {mp.factor_change?.status === "in_progress" && (
+                        <p className="mt-2 text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">
+                          Änderung{mp.factor_change.requested_factor != null ? ` auf ${mp.factor_change.requested_factor}%` : ""} beantragt am {new Date(mp.factor_change.requested_at).toLocaleDateString("de-AT")} – wartet auf Bestätigung des Netzbetreibers.
+                        </p>
+                      )}
+                      {mp.factor_change?.status === "completed" && (
+                        <p className="mt-2 text-xs rounded-md bg-green-50 border border-green-200 text-green-800 px-3 py-2">
+                          Die Änderung{mp.factor_change.requested_factor != null ? ` auf ${mp.factor_change.requested_factor}%` : ""} wurde vom Netzbetreiber bestätigt.
+                        </p>
+                      )}
+                      {mp.factor_change?.status === "failed" && (
+                        <div className="mt-2 text-xs rounded-md bg-red-50 border border-red-200 text-red-800 px-3 py-2">
+                          <p className="font-medium">
+                            Die Änderung{mp.factor_change.requested_factor != null ? ` auf ${mp.factor_change.requested_factor}%` : ""} vom {new Date(mp.factor_change.requested_at).toLocaleDateString("de-AT")} konnte nicht durchgeführt werden. Ihr Teilnahmefaktor bleibt unverändert.
+                          </p>
+                          {mp.factor_change.reasons && mp.factor_change.reasons.length > 0 && (
+                            <ul className="mt-1 list-disc pl-4">
+                              {mp.factor_change.reasons.map((r, i) => <li key={i}>{r}</li>)}
+                            </ul>
+                          )}
+                          <p className="mt-1">Bei Fragen wenden Sie sich bitte an Ihre Energiegemeinschaft.</p>
+                        </div>
+                      )}
                     </div>
                     {changingFactor !== mp.zaehlpunkt && (
                       <button

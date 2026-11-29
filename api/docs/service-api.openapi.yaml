@@ -1896,6 +1896,23 @@ components:
           type: string
         name2:
           type: string
+        titel:
+          type: string
+          maxLength: 100
+          description: Akademischer Titel (rein informativ). Fehlend = unverändert, "" = leeren.
+        telefon:
+          type: string
+          maxLength: 100
+          description: Telefonnummer (rein informativ). Fehlend = unverändert, "" = leeren.
+        kontoinhaber:
+          type: string
+          maxLength: 70
+          description: Abweichender Kontoinhaber der IBAN (Debtor-Name in pain.008, Creditor-Name in pain.001); leer = Name
+            des Mitglieds. Fehlend = unverändert, "" = leeren. Höchstens 70 Zeichen (SEPA).
+        bankname:
+          type: string
+          maxLength: 100
+          description: Name der Bank (rein informativ). Fehlend = unverändert, "" = leeren.
         email:
           type: string
           format: email
@@ -1991,6 +2008,15 @@ components:
         notizen:
           type: string
           description: Fehlend = unverändert, "" = leeren.
+        umspannwerk:
+          type: string
+          maxLength: 100
+          description: Umspannwerk des Zählpunkts (rein informativ). Fehlend = unverändert, "" = leeren.
+        anlagenname:
+          type: string
+          maxLength: 60
+          description: Vom Mitglied vergebener Name des Zählpunkts/der Anlage, steht auf Rechnungen und in Berichten neben
+            der Zählpunktnummer. Fehlend = unverändert, "" = leeren.
     MeterPoint:
       allOf:
       - $ref: '#/components/schemas/MeterPointUpsert'

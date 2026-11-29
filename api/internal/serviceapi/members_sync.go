@@ -129,7 +129,8 @@ func (md *MasterData) planMeterPoints(ctx context.Context, eeg *domain.EEG, memb
 			pl.attrChanged = latest.Energierichtung != z.Energierichtung ||
 				ptrStr(latest.GenerationType) != ptrStr(genTypeOf(z)) ||
 				(z.Strasse != nil && *z.Strasse != latest.Strasse) || (z.Plz != nil && *z.Plz != latest.Plz) ||
-				(z.Ort != nil && *z.Ort != latest.Ort) || (z.Notizen != nil && *z.Notizen != latest.Notes)
+				(z.Ort != nil && *z.Ort != latest.Ort) || (z.Notizen != nil && *z.Notizen != latest.Notes) ||
+				(z.Umspannwerk != nil && *z.Umspannwerk != latest.Umspannwerk) || (z.Anlagenname != nil && *z.Anlagenname != latest.Anlagenname)
 			if !pl.attrChanged && !pl.regChanged && pl.closeAt == nil && !pl.reopen {
 				pl.action = mpNone
 			}
@@ -153,7 +154,7 @@ func (md *MasterData) applyMeterPoint(ctx context.Context, eeg *domain.EEG, memb
 			MemberID: member.ID, EegID: eeg.ID, Zaehlpunkt: z.Zaehlpunkt, Energierichtung: z.Energierichtung,
 			Verteilungsmodell: "DYNAMIC", Status: "ACTIVATED", GenerationType: genTypeOf(z),
 			RegistriertSeit: &z.registriert, Strasse: ptrStr(z.Strasse), Plz: ptrStr(z.Plz), Ort: ptrStr(z.Ort),
-			Notes: ptrStr(z.Notizen),
+			Notes: ptrStr(z.Notizen), Umspannwerk: ptrStr(z.Umspannwerk), Anlagenname: ptrStr(z.Anlagenname),
 		}
 		if err := md.MeterPoints.Create(ctx, mp); err != nil {
 			return fmt.Errorf("zählpunkt %s anlegen: %w", z.Zaehlpunkt, err)
@@ -183,6 +184,12 @@ func (md *MasterData) applyMeterPoint(ctx context.Context, eeg *domain.EEG, memb
 		}
 		if z.Notizen != nil {
 			mp.Notes = *z.Notizen
+		}
+		if z.Umspannwerk != nil {
+			mp.Umspannwerk = *z.Umspannwerk
+		}
+		if z.Anlagenname != nil {
+			mp.Anlagenname = *z.Anlagenname
 		}
 		if pl.closeAt != nil {
 			mp.AbgemeldetAm = pl.closeAt
@@ -312,6 +319,7 @@ func (md *MasterData) UpsertMember(ctx context.Context, eeg *domain.EEG, p *pars
 			EegID: eeg.ID, MitgliedsNr: nr, Kundenkonto: p.Kundenkonto, Name1: p.Name1, Name2: p.Name2, Email: p.Email,
 			IBAN: p.IBAN, Strasse: p.Strasse, Plz: p.Plz, Ort: p.Ort, BusinessRole: role, UidNummer: p.UidNummer,
 			Status: status, BeitrittsDatum: p.beitritt, AustrittsDatum: p.austritt, TariffScheduleID: tariffID,
+			Titel: ptrStr(p.Titel), Telefon: ptrStr(p.Telefon), Kontoinhaber: ptrStr(p.Kontoinhaber), Bankname: ptrStr(p.Bankname),
 		}
 		if p.SepaMandat != nil {
 			m.SepaMandateSignedAt, m.SepaMandateSignedIP, m.SepaMandateText = p.SepaMandat.UnterschriebenAm, p.SepaMandat.IP, p.SepaMandat.Text
@@ -346,6 +354,14 @@ func (md *MasterData) UpsertMember(ctx context.Context, eeg *domain.EEG, p *pars
 	set(&next.Plz, p.Plz)
 	set(&next.Ort, p.Ort)
 	set(&next.UidNummer, p.UidNummer)
+	for _, f := range []struct {
+		cur *string
+		in  *string
+	}{{&next.Titel, p.Titel}, {&next.Telefon, p.Telefon}, {&next.Kontoinhaber, p.Kontoinhaber}, {&next.Bankname, p.Bankname}} {
+		if f.in != nil { // fehlend = unverändert
+			set(f.cur, *f.in)
+		}
+	}
 	set(&next.BusinessRole, role)
 	if p.MitgliedsNr != "" {
 		set(&next.MitgliedsNr, p.MitgliedsNr)

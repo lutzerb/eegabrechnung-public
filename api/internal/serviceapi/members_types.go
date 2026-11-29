@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lutzerb/eegabrechnung/internal/mailutil"
 	"github.com/lutzerb/eegabrechnung/internal/validate"
@@ -24,7 +25,7 @@ var (
 const maxBulkMembers = 500
 
 // MeterPointUpsert ist ein Zählpunkt innerhalb eines Mitglieds-Datensatzes.
-// strasse/plz/ort/notizen: fehlend = unverändert, "" = leeren.
+// strasse/plz/ort/notizen/umspannwerk/anlagenname: fehlend = unverändert, "" = leeren.
 type MeterPointUpsert struct {
 	Zaehlpunkt      string  `json:"zaehlpunkt"`
 	Energierichtung string  `json:"energierichtung"`
@@ -35,6 +36,8 @@ type MeterPointUpsert struct {
 	Plz             *string `json:"plz,omitempty"`
 	Ort             *string `json:"ort,omitempty"`
 	Notizen         *string `json:"notizen,omitempty"`
+	Umspannwerk     *string `json:"umspannwerk,omitempty"`
+	Anlagenname     *string `json:"anlagenname,omitempty"`
 }
 
 // MandateProof ist der Nachweis eines SEPA-Mandats.
@@ -64,7 +67,13 @@ type MemberUpsert struct {
 	AustrittDatum       string             `json:"austritt_datum,omitempty"`
 	TarifplanExternalID *string            `json:"tarifplan_external_id"`
 	SepaMandat          *MandateProof      `json:"sepa_mandat,omitempty"`
-	Zaehlpunkte         []MeterPointUpsert `json:"zaehlpunkte,omitempty"`
+	// titel/telefon/kontoinhaber/bankname: fehlend = unverändert, "" = leeren (anders als die
+	// übrigen Felder, damit Partner, die sie nicht kennen, im Admin-UI gepflegte Werte nicht löschen).
+	Titel        *string            `json:"titel,omitempty"`
+	Telefon      *string            `json:"telefon,omitempty"`
+	Kontoinhaber *string            `json:"kontoinhaber,omitempty"`
+	Bankname     *string            `json:"bankname,omitempty"`
+	Zaehlpunkte  []MeterPointUpsert `json:"zaehlpunkte,omitempty"`
 }
 
 // parsedMember ist ein geprüfter, normalisierter Eingabe-Datensatz.
@@ -140,6 +149,16 @@ func validateMember(in MemberUpsert, prefix string) (*parsedMember, []FieldError
 	if len(p.Name1) > 200 || len(p.Name2) > 200 {
 		add("name1", "höchstens 200 Zeichen")
 	}
+	p.Titel, p.Telefon, p.Kontoinhaber, p.Bankname = cleanPtr(in.Titel), cleanPtr(in.Telefon), cleanPtr(in.Kontoinhaber), cleanPtr(in.Bankname)
+	limit := func(field string, v *string, max int) {
+		if v != nil && utf8.RuneCountInString(*v) > max {
+			add(field, fmt.Sprintf("höchstens %d Zeichen", max))
+		}
+	}
+	limit("kontoinhaber", p.Kontoinhaber, 70) // SEPA Max70Text
+	limit("titel", p.Titel, 100)
+	limit("telefon", p.Telefon, 100)
+	limit("bankname", p.Bankname, 100)
 	p.Email = clean(in.Email)
 	if p.Email != "" {
 		if a, err := mail.ParseAddress(p.Email); err != nil || a.Address != p.Email {
@@ -225,6 +244,13 @@ func validateMember(in MemberUpsert, prefix string) (*parsedMember, []FieldError
 			}
 		}
 		pm.Strasse, pm.Plz, pm.Ort, pm.Notizen = cleanPtr(z.Strasse), cleanPtr(z.Plz), cleanPtr(z.Ort), cleanPtr(z.Notizen)
+		pm.Umspannwerk, pm.Anlagenname = cleanPtr(z.Umspannwerk), cleanPtr(z.Anlagenname)
+		if pm.Umspannwerk != nil && utf8.RuneCountInString(*pm.Umspannwerk) > 100 {
+			zadd("umspannwerk", "höchstens 100 Zeichen")
+		}
+		if pm.Anlagenname != nil && utf8.RuneCountInString(*pm.Anlagenname) > 60 {
+			zadd("anlagenname", "höchstens 60 Zeichen")
+		}
 		p.mpDates = append(p.mpDates, pm)
 	}
 	return p, errs

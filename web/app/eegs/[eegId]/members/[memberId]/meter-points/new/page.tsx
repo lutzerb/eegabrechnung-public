@@ -99,6 +99,8 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
     const strasse = ((formData.get("strasse") as string) || "").trim();
     const plz = ((formData.get("plz") as string) || "").trim();
     const ort = ((formData.get("ort") as string) || "").trim();
+    const umspannwerk = ((formData.get("umspannwerk") as string) || "").trim();
+    const anlagenname = ((formData.get("anlagenname") as string) || "").trim();
 
     let saveError: string | null = null;
     try {
@@ -113,6 +115,8 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
         strasse: strasse || undefined,
         plz: plz || undefined,
         ort: ort || undefined,
+        umspannwerk: umspannwerk || undefined,
+        anlagenname: anlagenname || undefined,
       });
     } catch (err: unknown) {
       saveError = (err as { message?: string }).message || "Erstellen fehlgeschlagen.";
@@ -202,6 +206,12 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
           </div>
 
           <div>
+            <label className={labelClass}>Anlagenname</label>
+            <input type="text" name="anlagenname" maxLength={60} placeholder="z. B. PV Dach Süd" className={inputClass} />
+            <p className="text-xs text-slate-400 mt-1">Wird auf Rechnungen und in Berichten neben der Zählpunktnummer angedruckt, z. B. „PV Dach Süd“ oder „Wärmepumpe“.</p>
+          </div>
+
+          <div>
             <label className={labelClass}>Energierichtung <span className="text-red-500">*</span></label>
             <select name="energierichtung" required className={inputClass}>
               <option value="">Bitte wählen</option>
@@ -280,6 +290,10 @@ export default async function NewMeterPointPage({ params, searchParams }: Props)
                 <label className={labelClass}>Ort</label>
                 <input type="text" name="ort" placeholder="Wien" className={inputClass} />
               </div>
+            </div>
+            <div>
+              <label className={labelClass}>Umspannwerk</label>
+              <input type="text" name="umspannwerk" placeholder="z. B. 00XX11-12345p" className={inputClass} />
             </div>
           </div>
         </div>

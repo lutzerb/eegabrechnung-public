@@ -149,7 +149,7 @@ func GeneratePain008(eeg *domain.EEG, entries []Pain008Entry) ([]byte, error) {
 
 	var txElems []drctDbtTxInf
 	for _, tx := range txs {
-		memberName := memberFullName(tx.Member)
+		memberName := accountHolderName(tx.Member)
 		ref := invoiceRef(tx.Invoice)
 
 		var da dbtrAcct

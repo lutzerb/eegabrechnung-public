@@ -81,12 +81,14 @@ func (r *MeterPointRepository) Upsert(ctx context.Context, mp *domain.MeterPoint
 		      SET energierichtung = $1, verteilungsmodell = $2, zugeteilte_menge_pct = $3, status = $4,
 		          strasse = CASE WHEN $6::text = '' AND $7::text = '' AND $8::text = '' THEN strasse ELSE $6::text END,
 		          plz     = CASE WHEN $6::text = '' AND $7::text = '' AND $8::text = '' THEN plz     ELSE $7::text END,
-		          ort     = CASE WHEN $6::text = '' AND $7::text = '' AND $8::text = '' THEN ort     ELSE $8::text END
+		          ort     = CASE WHEN $6::text = '' AND $7::text = '' AND $8::text = '' THEN ort     ELSE $8::text END,
+		          umspannwerk = CASE WHEN $9::text = '' THEN umspannwerk ELSE $9::text END,
+		          anlagenname = CASE WHEN $10::text = '' THEN anlagenname ELSE $10::text END
 		      WHERE id = $5
 		      RETURNING id, created_at`
 		if err := r.db.QueryRow(ctx, q,
 			mp.Energierichtung, mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, existingID,
-			mp.Strasse, mp.Plz, mp.Ort,
+			mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 		).Scan(&mp.ID, &mp.CreatedAt); err != nil {
 			return nil, fmt.Errorf("update meter point: %w", err)
 		}
@@ -127,13 +129,13 @@ func (r *MeterPointRepository) Upsert(ctx context.Context, mp *domain.MeterPoint
 			return nil, fmt.Errorf("close registration period: %w", err)
 		}
 
-		insertQ := `INSERT INTO meter_points (member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, generation_type, strasse, plz, ort)
-		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		insertQ := `INSERT INTO meter_points (member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, generation_type, strasse, plz, ort, umspannwerk, anlagenname)
+		            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		            RETURNING id, created_at`
 		if err := tx.QueryRow(ctx, insertQ,
 			mp.MemberID, mp.EegID, mp.Zaehlpunkt, mp.Energierichtung,
 			mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.GenerationType,
-			mp.Strasse, mp.Plz, mp.Ort,
+			mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 		).Scan(&mp.ID, &mp.CreatedAt); err != nil {
 			return nil, fmt.Errorf("insert new meter point: %w", err)
 		}
@@ -163,13 +165,13 @@ func (r *MeterPointRepository) Upsert(ctx context.Context, mp *domain.MeterPoint
 	}
 }
 
-const selectMeterPoint = `id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, abgemeldet_am, generation_type, gap_alert_sent_at, notes, strasse, plz, ort, consent_id, created_at`
+const selectMeterPoint = `id, member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, abgemeldet_am, generation_type, gap_alert_sent_at, notes, strasse, plz, ort, umspannwerk, anlagenname, consent_id, created_at`
 
 func scanMeterPoint(row interface{ Scan(...any) error }, mp *domain.MeterPoint) error {
 	return row.Scan(
 		&mp.ID, &mp.MemberID, &mp.EegID, &mp.Zaehlpunkt,
 		&mp.Energierichtung, &mp.Verteilungsmodell, &mp.ZugeteilteMenugePct,
-		&mp.Status, &mp.RegistriertSeit, &mp.AbgemeldetAm, &mp.GenerationType, &mp.GapAlertSentAt, &mp.Notes, &mp.Strasse, &mp.Plz, &mp.Ort, &mp.ConsentID, &mp.CreatedAt,
+		&mp.Status, &mp.RegistriertSeit, &mp.AbgemeldetAm, &mp.GenerationType, &mp.GapAlertSentAt, &mp.Notes, &mp.Strasse, &mp.Plz, &mp.Ort, &mp.Umspannwerk, &mp.Anlagenname, &mp.ConsentID, &mp.CreatedAt,
 	)
 }
 
@@ -180,7 +182,7 @@ type MeterPointGap struct {
 	LastReadingAt *time.Time `json:"last_reading_at,omitempty"` // nil = never had readings
 }
 
-const selectMeterPointMP = `mp.id, mp.member_id, mp.eeg_id, mp.zaehlpunkt, mp.energierichtung, mp.verteilungsmodell, mp.zugeteilte_menge_pct, mp.status, mp.registriert_seit, mp.abgemeldet_am, mp.generation_type, mp.gap_alert_sent_at, mp.notes, mp.strasse, mp.plz, mp.ort, mp.consent_id, mp.created_at`
+const selectMeterPointMP = `mp.id, mp.member_id, mp.eeg_id, mp.zaehlpunkt, mp.energierichtung, mp.verteilungsmodell, mp.zugeteilte_menge_pct, mp.status, mp.registriert_seit, mp.abgemeldet_am, mp.generation_type, mp.gap_alert_sent_at, mp.notes, mp.strasse, mp.plz, mp.ort, mp.umspannwerk, mp.anlagenname, mp.consent_id, mp.created_at`
 
 // GetMeterPointsWithGap returns active, registered meter points that have no readings
 // within the last thresholdDays days and for which no gap alert has been sent yet — or, with
@@ -217,7 +219,7 @@ func (r *MeterPointRepository) GetMeterPointsWithGap(ctx context.Context, eegID 
 		if err := rows.Scan(
 			&g.ID, &g.MemberID, &g.EegID, &g.Zaehlpunkt,
 			&g.Energierichtung, &g.Verteilungsmodell, &g.ZugeteilteMenugePct,
-			&g.Status, &g.RegistriertSeit, &g.AbgemeldetAm, &g.GenerationType, &g.GapAlertSentAt, &g.Notes, &g.ConsentID, &g.CreatedAt,
+			&g.Status, &g.RegistriertSeit, &g.AbgemeldetAm, &g.GenerationType, &g.GapAlertSentAt, &g.Notes, &g.Strasse, &g.Plz, &g.Ort, &g.Umspannwerk, &g.Anlagenname, &g.ConsentID, &g.CreatedAt,
 			&g.MemberName, &g.LastReadingAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
@@ -252,7 +254,7 @@ func (r *MeterPointRepository) ListCurrentGapAlerts(ctx context.Context, eegID u
 		if err := rows.Scan(
 			&g.ID, &g.MemberID, &g.EegID, &g.Zaehlpunkt,
 			&g.Energierichtung, &g.Verteilungsmodell, &g.ZugeteilteMenugePct,
-			&g.Status, &g.RegistriertSeit, &g.AbgemeldetAm, &g.GenerationType, &g.GapAlertSentAt, &g.Notes, &g.ConsentID, &g.CreatedAt,
+			&g.Status, &g.RegistriertSeit, &g.AbgemeldetAm, &g.GenerationType, &g.GapAlertSentAt, &g.Notes, &g.Strasse, &g.Plz, &g.Ort, &g.Umspannwerk, &g.Anlagenname, &g.ConsentID, &g.CreatedAt,
 			&g.MemberName, &g.LastReadingAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
@@ -537,13 +539,13 @@ func (r *MeterPointRepository) GetByID(ctx context.Context, id uuid.UUID) (*doma
 }
 
 func (r *MeterPointRepository) Create(ctx context.Context, mp *domain.MeterPoint) error {
-	q := `INSERT INTO meter_points (member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, generation_type, strasse, plz, ort)
-	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+	q := `INSERT INTO meter_points (member_id, eeg_id, zaehlpunkt, energierichtung, verteilungsmodell, zugeteilte_menge_pct, status, registriert_seit, generation_type, strasse, plz, ort, umspannwerk, anlagenname)
+	      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 	      RETURNING id, created_at`
 	if err := r.db.QueryRow(ctx, q,
 		mp.MemberID, mp.EegID, mp.Zaehlpunkt, mp.Energierichtung,
 		mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.RegistriertSeit, mp.GenerationType,
-		mp.Strasse, mp.Plz, mp.Ort,
+		mp.Strasse, mp.Plz, mp.Ort, mp.Umspannwerk, mp.Anlagenname,
 	).Scan(&mp.ID, &mp.CreatedAt); err != nil {
 		return err
 	}
@@ -555,13 +557,22 @@ func (r *MeterPointRepository) Create(ctx context.Context, mp *domain.MeterPoint
 	return nil
 }
 
+// UpdateAnlagenname sets only the name of a meter point (member self-service in
+// the portal). The caller must have checked that the meter point belongs to the member.
+func (r *MeterPointRepository) UpdateAnlagenname(ctx context.Context, id uuid.UUID, anlagenname string) error {
+	if _, err := r.db.Exec(ctx, `UPDATE meter_points SET anlagenname = $2 WHERE id = $1`, id, anlagenname); err != nil {
+		return fmt.Errorf("update anlagenname: %w", err)
+	}
+	return nil
+}
+
 func (r *MeterPointRepository) Update(ctx context.Context, mp *domain.MeterPoint) error {
 	q := `UPDATE meter_points SET
-	        energierichtung=$1, verteilungsmodell=$2, zugeteilte_menge_pct=$3, status=$4, generation_type=$5, notes=$6, abgemeldet_am=$7, strasse=$8, plz=$9, ort=$10, registriert_seit=$11
-	      WHERE id=$12`
+	        energierichtung=$1, verteilungsmodell=$2, zugeteilte_menge_pct=$3, status=$4, generation_type=$5, notes=$6, abgemeldet_am=$7, strasse=$8, plz=$9, ort=$10, registriert_seit=$11, umspannwerk=$12, anlagenname=$13
+	      WHERE id=$14`
 	_, err := r.db.Exec(ctx, q,
 		mp.Energierichtung, mp.Verteilungsmodell, mp.ZugeteilteMenugePct, mp.Status, mp.GenerationType, mp.Notes, mp.AbgemeldetAm,
-		mp.Strasse, mp.Plz, mp.Ort, mp.RegistriertSeit, mp.ID,
+		mp.Strasse, mp.Plz, mp.Ort, mp.RegistriertSeit, mp.Umspannwerk, mp.Anlagenname, mp.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)

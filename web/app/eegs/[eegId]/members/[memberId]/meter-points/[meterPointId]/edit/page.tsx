@@ -85,6 +85,8 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
     const strasse = ((formData.get("strasse") as string) || "").trim();
     const plz = ((formData.get("plz") as string) || "").trim();
     const ort = ((formData.get("ort") as string) || "").trim();
+    const umspannwerk = ((formData.get("umspannwerk") as string) || "").trim();
+    const anlagenname = ((formData.get("anlagenname") as string) || "").trim();
 
     const abgemeldet_am_clear = formData.get("abgemeldet_am_clear") as string;
     // "clear" checkbox takes priority; empty date string = keep existing
@@ -113,6 +115,8 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
         strasse,
         plz,
         ort,
+        umspannwerk,
+        anlagenname,
       });
       if (anlageNeu) {
         await updateMeterPointAnlage(session.accessToken!, eegId, meterPointId, anlageNeu);
@@ -190,6 +194,19 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
             <p className="text-xs text-slate-400 mt-1">
               Die Zählpunkt-ID kann nicht geändert werden.
             </p>
+          </div>
+
+          <div>
+            <label className={labelClass}>Anlagenname</label>
+            <input
+              type="text"
+              name="anlagenname"
+              maxLength={60}
+              defaultValue={mp.anlagenname || ""}
+              placeholder="z. B. PV Dach Süd"
+              className={inputClass}
+            />
+            <p className="text-xs text-slate-400 mt-1">Wird auf Rechnungen und in Berichten neben der Zählpunktnummer angedruckt, z. B. „PV Dach Süd“ oder „Wärmepumpe“.</p>
           </div>
 
           <div>
@@ -331,6 +348,10 @@ export default async function EditMeterPointPage({ params, searchParams }: Props
                 <label className={labelClass}>Ort</label>
                 <input type="text" name="ort" placeholder="Wien" defaultValue={mp.ort || ""} className={inputClass} />
               </div>
+            </div>
+            <div>
+              <label className={labelClass}>Umspannwerk</label>
+              <input type="text" name="umspannwerk" placeholder="z. B. 00XX11-12345p" defaultValue={mp.umspannwerk || ""} className={inputClass} />
             </div>
           </div>
 

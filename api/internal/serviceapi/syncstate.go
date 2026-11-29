@@ -65,11 +65,12 @@ func (d *Deps) computeSyncState(r *http.Request, eegID uuid.UUID) (map[string]an
 			tariffExt = vc.tariffExt[*m.TariffScheduleID]
 		}
 		mLines = append(mLines, strings.Join([]string{ext, m.MitgliedsNr, m.Kundenkonto, m.Name1, m.Name2, m.Email, m.Strasse, m.Plz, m.Ort,
+			m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname,
 			NormalizeIBAN(m.IBAN), m.BusinessRole, m.UidNummer, m.Status, fmtDate(m.BeitrittsDatum), fmtDate(m.AustrittsDatum), tariffExt}, "|"))
 		activeMP := 0
 		for _, mp := range mps {
 			pLines = append(pLines, strings.Join([]string{ext, mp.Zaehlpunkt, mp.Energierichtung, ptrStr(mp.GenerationType),
-				fmtDate(mp.RegistriertSeit), fmtDate(mp.AbgemeldetAm), mp.Strasse, mp.Plz, mp.Ort, mp.Notes}, "|"))
+				fmtDate(mp.RegistriertSeit), fmtDate(mp.AbgemeldetAm), mp.Strasse, mp.Plz, mp.Ort, mp.Notes, mp.Umspannwerk, mp.Anlagenname}, "|"))
 			if mp.AbgemeldetAm == nil {
 				activeMP++
 				if mp.RegistriertSeit == nil {
