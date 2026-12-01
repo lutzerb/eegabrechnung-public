@@ -78,6 +78,7 @@ const eegCols = `e.id, organization_id, gemeinschaft_id, gemeinschaft_typ, netzb
 	eda_imap_host, eda_imap_user, eda_imap_password_enc,
 	eda_smtp_host, eda_smtp_user, eda_smtp_password_enc, eda_smtp_from,
 	smtp_host, smtp_user, smtp_password_enc, smtp_from,
+	smtp_auth_mode, smtp_oauth_tenant_id, smtp_oauth_client_id, smtp_oauth_client_secret_enc, smtp_oauth_secret_expires_at,
 	referral_bonus_eur, referral_enabled,
 	report_chart_color_ausgetauscht, report_chart_color_restbedarf,
 	report_chart_color_einspeisung_eeg, report_chart_color_resteinspeisung,
@@ -94,6 +95,7 @@ func (r *EEGRepository) scanEEG(row interface{ Scan(...any) error }, e *domain.E
 	var edaImapHost, edaImapUser, edaImapPwEnc *string
 	var edaSmtpHost, edaSmtpUser, edaSmtpPwEnc, edaSmtpFrom *string
 	var smtpHost, smtpUser, smtpPwEnc, smtpFrom *string
+	var smtpOAuthSecretEnc string
 	// Auto-billing nullable columns
 	var autoBillingDayOfMonth *int
 	var autoBillingPeriod *string
@@ -137,6 +139,7 @@ func (r *EEGRepository) scanEEG(row interface{ Scan(...any) error }, e *domain.E
 		&edaImapHost, &edaImapUser, &edaImapPwEnc,
 		&edaSmtpHost, &edaSmtpUser, &edaSmtpPwEnc, &edaSmtpFrom,
 		&smtpHost, &smtpUser, &smtpPwEnc, &smtpFrom,
+		&e.SMTPAuthMode, &e.SMTPOAuthTenantID, &e.SMTPOAuthClientID, &smtpOAuthSecretEnc, &e.SMTPOAuthSecretExpiresAt,
 		&e.ReferralBonusEur, &e.ReferralEnabled,
 		&e.ReportChartColorAusgetauscht, &e.ReportChartColorRestbedarf,
 		&e.ReportChartColorEinspeisungEeg, &e.ReportChartColorResteinspeisung,
@@ -178,6 +181,10 @@ func (r *EEGRepository) scanEEG(row interface{ Scan(...any) error }, e *domain.E
 	if edaSmtpPwEnc != nil {
 		e.EDASmtpPassword = r.decrypt(*edaSmtpPwEnc)
 		e.HasEdaSmtpPassword = *edaSmtpPwEnc != ""
+	}
+	if smtpOAuthSecretEnc != "" {
+		e.SMTPOAuthClientSecret = r.decrypt(smtpOAuthSecretEnc)
+		e.HasSMTPOAuthClientSecret = true
 	}
 	if smtpPwEnc != nil {
 		e.SMTPPassword = r.decrypt(*smtpPwEnc)

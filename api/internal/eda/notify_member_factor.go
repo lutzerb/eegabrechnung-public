@@ -184,7 +184,7 @@ func (w *Worker) sendFactorChangeFailedMail(ctx context.Context, procs []*domain
 	msg.WriteString(htmlBody)
 
 	memID := member.ID
-	smtpCfg := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoicepkg.SMTPConfigFromEEG(eeg)
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfg, eeg.ID, "eda_factor_change_failed", member.Email, subject, &memID, nil, []byte(msg.String())); err != nil {
 		w.log.Warn("factor change failed email failed", "member_id", member.ID, "error", err)
 		return false

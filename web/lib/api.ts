@@ -566,6 +566,42 @@ export async function updateMailSettings(token: string, eegId: string, signature
   });
 }
 
+// Authentifizierung des Rechnungs-SMTP: Passwort oder Microsoft-365-OAuth (Client-Credentials).
+// Das Client-Secret wird nie zurückgegeben, nur ob eines gespeichert ist.
+export interface SmtpAuthSettings {
+  auth_mode: "password" | "microsoft_oauth";
+  tenant_id: string;
+  client_id: string;
+  has_client_secret: boolean;
+  client_secret_expires_at: string | null; // YYYY-MM-DD
+  mailbox: string;
+}
+
+export async function getSmtpAuth(token: string, eegId: string): Promise<SmtpAuthSettings> {
+  return apiFetch<SmtpAuthSettings>(`/eegs/${eegId}/smtp-auth`, token);
+}
+
+export async function updateSmtpAuth(
+  token: string,
+  eegId: string,
+  data: {
+    auth_mode: string;
+    tenant_id?: string;
+    client_id?: string;
+    client_secret?: string; // leer = gespeichertes beibehalten
+    client_secret_expires_at?: string; // "" = löschen, weggelassen = unverändert
+  },
+): Promise<{ auth_mode: string }> {
+  return apiFetch<{ auth_mode: string }>(`/eegs/${eegId}/smtp-auth`, token, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function testSmtpAuth(token: string, eegId: string): Promise<{ ok: boolean; error?: string }> {
+  return apiFetch<{ ok: boolean; error?: string }>(`/eegs/${eegId}/smtp-auth/test`, token, { method: "POST" });
+}
+
 // ECType/ShareType gegenüber dem Netzbetreiber (eegs.eda_share_type); "" = automatisch.
 export interface EdaShareTypeSettings {
   share_type: string;

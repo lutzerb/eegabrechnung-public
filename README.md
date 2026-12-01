@@ -145,6 +145,7 @@ Eine EEG hat typischerweise dieselben operativen Reibungen:
 - PDF-Rechnungen und Gutschriften; zweites, frei gestaltbares Rechnungsdesign (Akzentfarbe, Schrift, Logo, Spalten, Verbrauchsgrafik, Fußzeile) mit Live-Vorschau
 - anpassbarer E-Mail-Text für den Rechnungsversand
 - automatischer Mailversand mit wiederverwendeter SMTP-Verbindung beim Massenversand
+- SMTP-Anmeldung per Microsoft-365-OAuth (XOAUTH2) mit der eigenen App-Registrierung der Energiegemeinschaft, inklusive Verbindungstest und Einrichtungsanleitung
 - SEPA pain.001 (Überweisung) und pain.008 (Lastschrift)
 - SEPA-Mandat-PDF mit Voranmeldungsfrist (konfigurierbar, Standard 14 Tage)
 - Zahlungsabgleich per CAMT.053-Kontoauszug — markiert passende Rechnungen automatisch als bezahlt

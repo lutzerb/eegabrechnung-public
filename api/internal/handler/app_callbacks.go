@@ -464,7 +464,7 @@ func (h *MemberPortalHandler) notifyAppDevice(eegID, memberID uuid.UUID, deviceL
 		"Content-Transfer-Encoding: 8bit\r\n" +
 		"\r\n" +
 		body)
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	emailType := "app_device_connected"
 	if !connected {
 		emailType = "app_device_revoked"

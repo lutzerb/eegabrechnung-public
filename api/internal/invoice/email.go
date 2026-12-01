@@ -20,6 +20,7 @@ type SMTPConfig struct {
 	From     string // e.g. "noreply@eeg.at"
 	Username string // empty = no auth (Postfix relay)
 	Password string
+	OAuth    *OAuthConfig // non-nil = XOAUTH2 (Microsoft 365) instead of PLAIN; Username is the mailbox
 }
 
 // InvoiceSubject returns the email subject line for an invoice or credit note.

@@ -846,7 +846,7 @@ func (h *BillingHandler) ResendInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 	if err := invoice.SendInvoice(r.Context(), h.emailLogRepo, smtpCfg, member, eeg, inv, pdfData, eeg.PortalBaseURL); err != nil {
 		jsonError(w, "failed to send invoice: "+err.Error(), http.StatusInternalServerError)
 		return

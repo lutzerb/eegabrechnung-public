@@ -184,6 +184,16 @@ type EEG struct {
 	SMTPPassword string `json:"-"`
 	SMTPFrom     string `json:"smtp_from"`
 
+	// SMTP authentication of the invoice SMTP: "password" (default) or
+	// "microsoft_oauth" (XOAUTH2 via client-credentials against the EEG's own
+	// Entra app registration; SMTPUser is then the mailbox).
+	SMTPAuthMode             string     `json:"smtp_auth_mode"`
+	SMTPOAuthTenantID        string     `json:"smtp_oauth_tenant_id"`
+	SMTPOAuthClientID        string     `json:"smtp_oauth_client_id"`
+	SMTPOAuthClientSecret    string     `json:"-"`
+	HasSMTPOAuthClientSecret bool       `json:"has_smtp_oauth_client_secret"`
+	SMTPOAuthSecretExpiresAt *time.Time `json:"smtp_oauth_secret_expires_at"`
+
 	// Read-only indicators whether an (encrypted) password is stored — lets the
 	// UI show "Passwort gesetzt" without ever transporting the secret itself.
 	HasEdaImapPassword bool `json:"has_eda_imap_password"`

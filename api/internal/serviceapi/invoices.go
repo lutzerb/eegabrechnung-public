@@ -650,7 +650,7 @@ func (d *Deps) resendInvoice(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusNotFound, CodeNotFound, "Nicht gefunden", "Für dieses Dokument liegt kein PDF vor")
 		return
 	}
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	if err := invoice.SendInvoice(r.Context(), d.Billing.EmailLog, cfg, member, eeg, inv, pdf, eeg.PortalBaseURL); err != nil {
 		WriteProblem(w, r, http.StatusBadGateway, CodeInternal, "Versand fehlgeschlagen", "Der Mailserver hat die Nachricht nicht angenommen")
 		return

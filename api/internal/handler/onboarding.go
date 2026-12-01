@@ -1076,7 +1076,7 @@ func (h *OnboardingHandler) sendAdminNotificationEmail(ctx context.Context, eegI
 	if err != nil || eeg.SMTPHost == "" {
 		return nil
 	}
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 
 	// Query admins (all users in org) + explicitly assigned users for this EEG
 	rows, err := h.db.Query(ctx, `
@@ -1346,7 +1346,7 @@ func (h *OnboardingHandler) sendEmailVerificationLink(eegID uuid.UUID, toEmail, 
 		slog.Info("SMTP not configured, skipping email verification", "email", toEmail)
 		return
 	}
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 
 	greeting := name1
 	if greeting == "" {
@@ -1392,7 +1392,7 @@ func (h *OnboardingHandler) sendMagicTokenEmail(req *domain.OnboardingRequest, e
 		slog.Info("SMTP not configured, skipping onboarding email", "request_id", req.ID)
 		return nil
 	}
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 
 	// Fetch onboarding documents (AGB etc.) for this EEG to include in the email.
 	docs, _ := h.docRepo.ListForOnboarding(context.Background(), req.EegID)
@@ -1530,7 +1530,7 @@ func (h *OnboardingHandler) sendConversionEmail(req *domain.OnboardingRequest, e
 		req.Name1, eegName, nbBlock, eegName, customBlock, portalURL, portalURL, statusURL,
 	)
 
-	smtpCfg2 := invoice.SMTPConfig{Host: eeg2.SMTPHost, From: eeg2.SMTPFrom, Username: eeg2.SMTPUser, Password: eeg2.SMTPPassword}
+	smtpCfg2 := invoice.SMTPConfigFromEEG(eeg2)
 	var msgBuilder strings.Builder
 	msgBuilder.WriteString("From: " + mailutil.FormatAddress(eeg2.DisplayNameOrName(), smtpCfg2.From) + "\r\n")
 	msgBuilder.WriteString("To: " + mailutil.SanitizeHeaderValue(req.Email) + "\r\n")
@@ -1624,7 +1624,7 @@ func (h *OnboardingHandler) sendReminderEmail(req *domain.OnboardingRequest, eeg
 	}
 
 	statusURL := fmt.Sprintf("%s/onboarding/status?token=%s", eeg.PortalBaseURL, req.MagicToken)
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 	adminEmail := eeg.SMTPFrom
 
 	var subject, htmlBody string
@@ -1711,15 +1711,11 @@ func (h *OnboardingHandler) sendReminderEmail(req *domain.OnboardingRequest, eeg
 	msgBuilder.WriteString(htmlBody)
 	msgBytes := []byte(msgBuilder.String())
 
-	var auth smtp.Auth
-	if smtpCfg.Username != "" {
-		host := smtpCfg.Host
-		if idx := strings.Index(host, ":"); idx != -1 {
-			host = host[:idx]
-		}
-		auth = smtp.PlainAuth("", smtpCfg.Username, smtpCfg.Password, host)
+	// An auth/token error is logged like any send failure.
+	auth, sendErr := smtpCfg.Auth()
+	if sendErr == nil {
+		sendErr = smtp.SendMail(smtpCfg.Host, auth, smtpCfg.From, recipients, msgBytes)
 	}
-	sendErr := smtp.SendMail(smtpCfg.Host, auth, smtpCfg.From, recipients, msgBytes)
 
 	entry := domain.EmailLogEntry{
 		EegID:     req.EegID,
@@ -1788,16 +1784,12 @@ func (h *OnboardingHandler) sendAbandonedFormEmail(a repository.AbandonedEmailVe
 	msgBuilder.WriteString(htmlBody)
 	msgBytes := []byte(msgBuilder.String())
 
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
-	var auth smtp.Auth
-	if smtpCfg.Username != "" {
-		host := smtpCfg.Host
-		if idx := strings.Index(host, ":"); idx != -1 {
-			host = host[:idx]
-		}
-		auth = smtp.PlainAuth("", smtpCfg.Username, smtpCfg.Password, host)
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
+	// An auth/token error is logged like any send failure.
+	auth, sendErr := smtpCfg.Auth()
+	if sendErr == nil {
+		sendErr = smtp.SendMail(smtpCfg.Host, auth, smtpCfg.From, recipients, msgBytes)
 	}
-	sendErr := smtp.SendMail(smtpCfg.Host, auth, smtpCfg.From, recipients, msgBytes)
 
 	entry := domain.EmailLogEntry{
 		EegID:     a.EegID,
@@ -2036,7 +2028,7 @@ func (h *OnboardingHandler) sendManualConfirmationEmail(req *domain.OnboardingRe
 		slog.Info("SMTP not configured, skipping manual confirmation email", "request_id", req.ID)
 		return nil
 	}
-	smtpCfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 
 	docs, _ := h.docRepo.ListForOnboarding(context.Background(), req.EegID)
 

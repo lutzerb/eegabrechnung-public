@@ -2307,7 +2307,7 @@ func (w *Worker) sendEDAErrorNotification(ctx context.Context, proc *domain.EDAP
 	msgBuilder.WriteString("\r\n")
 	msgBuilder.WriteString(htmlBody)
 
-	smtpCfgEDA := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfgEDA := invoicepkg.SMTPConfigFromEEG(eeg)
 	waitNoticeSlot()
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfgEDA, eeg.ID, "eda_error", eeg.SMTPFrom, subject, nil, nil, []byte(msgBuilder.String())); err != nil {
 		w.log.Warn("EDA error notification email failed",
@@ -2390,7 +2390,7 @@ func (w *Worker) notifyDirectionMismatch(ctx context.Context, mp *domain.MeterPo
 	msgBuilder.WriteString("\r\n")
 	msgBuilder.WriteString(htmlBody)
 
-	smtpCfg := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoicepkg.SMTPConfigFromEEG(eeg)
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfg, eeg.ID, "eda_direction_mismatch", eeg.SMTPFrom, subject, nil, nil, []byte(msgBuilder.String())); err != nil {
 		w.log.Warn("direction mismatch notification email failed", "meter_point_id", mp.ID, "error", err)
 		return
@@ -2475,7 +2475,7 @@ func (w *Worker) sendSmartmeterInfoEmail(ctx context.Context, proc *domain.EDAPr
 	msgBuilder.WriteString(htmlBody)
 
 	memID := member.ID
-	smtpCfg := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoicepkg.SMTPConfigFromEEG(eeg)
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfg, eeg.ID, "eda_smartmeter_info", member.Email, subject, &memID, nil, []byte(msgBuilder.String())); err != nil {
 		w.log.Warn("smartmeter info email failed", "member_id", member.ID, "error", err)
 		return
@@ -2572,7 +2572,7 @@ func (w *Worker) sendAnmeldungConfirmationEmail(ctx context.Context, meterPointI
 	msgBuilder.WriteString(htmlBody)
 
 	memID := member.ID
-	smtpCfgConf := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfgConf := invoicepkg.SMTPConfigFromEEG(eeg)
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfgConf, eeg.ID, "eda_confirmation", member.Email, subject, &memID, nil, []byte(msgBuilder.String())); err != nil {
 		w.log.Warn("anmeldung confirmation email failed", "member_id", member.ID, "error", err)
 	} else {

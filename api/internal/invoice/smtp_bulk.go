@@ -35,10 +35,17 @@ func NewBulkSender(cfg SMTPConfig) (*BulkSender, error) {
 		}
 	}
 
-	if cfg.Username != "" {
-		auth := smtp.PlainAuth("", cfg.Username, cfg.Password, host)
+	auth, err := cfg.smtpAuth()
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	if auth != nil {
 		if err := c.Auth(auth); err != nil {
 			c.Close()
+			if cfg.OAuth != nil {
+				ForgetMicrosoftToken(*cfg.OAuth)
+			}
 			return nil, fmt.Errorf("auth: %w", err)
 		}
 	}

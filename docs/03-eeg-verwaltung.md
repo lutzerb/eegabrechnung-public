@@ -265,6 +265,50 @@ SMTP-Zugangsdaten für den Versand von Rechnungen, Gutschriften und Kommunikatio
 | Passwort / API-Key | — |
 | Absender-Adresse (From) | `kontakt@energiegemeinschaft.at` |
 
+#### Anmeldung per Microsoft 365 (OAuth 2.0)
+
+Microsoft schaltet die Anmeldung per Benutzername und Passwort bei Exchange Online ab. Postfächer bei Microsoft 365 lassen sich deshalb auch per **OAuth 2.0 (XOAUTH2)** anbinden. Dazu legt die Energiegemeinschaft eine App im **eigenen** Microsoft-Mandanten an; eine Registrierung bei uns oder beim Betreiber der Installation ist nicht nötig. Der Ablauf ist der „Client-Credentials“-Fluss: Die Abrechnung meldet sich als App an, ohne dass ein Mensch sich anmeldet. Im Feld **Anmeldeverfahren** wird dazu „Microsoft 365 (OAuth 2.0)“ gewählt.
+
+| Feld | Wert |
+|------|------|
+| SMTP Host:Port | `smtp.office365.com:587` |
+| Benutzername | das Postfach, z. B. `rechnung@beispiel.at` |
+| Absender-Adresse (From) | dasselbe Postfach |
+| Verzeichnis-ID (Mandant) | aus der Übersicht der App-Registrierung |
+| Anwendungs-ID (Client) | aus der Übersicht der App-Registrierung |
+| Client-Secret | Wert des Geheimnisses (wird verschlüsselt gespeichert; leer lassen behält das gespeicherte) |
+| Secret läuft ab am | Ablaufdatum des Secrets; 30 Tage vorher erscheint ein Hinweis |
+
+**Einrichtung im Microsoft-Mandanten (einmalig, als Administrator):**
+
+1. **App registrieren** (entra.microsoft.com → App-Registrierungen → Neue Registrierung): Kontotyp „Nur dieses Verzeichnis“, kein Redirect-URI. Verzeichnis-ID und Anwendungs-ID von der Übersicht notieren.
+2. **Secret erzeugen** (Zertifikate & Geheimnisse → Neuer geheimer Clientschlüssel). Den **Wert** sofort kopieren, er wird nur einmal angezeigt. Secrets laufen spätestens nach 24 Monaten ab.
+3. **Berechtigung vergeben**: API-Berechtigungen → Berechtigung hinzufügen → „APIs, die von meiner Organisation verwendet werden“ → *Office 365 Exchange Online* → Anwendungsberechtigungen → `SMTP.SendAsApp` → **Administratorzustimmung erteilen**.
+4. **Objekt-ID der Unternehmensanwendung** notieren: Entra → Unternehmensanwendungen → die App → Objekt-ID. Das ist **nicht** die Objekt-ID aus der App-Registrierung.
+5. **Exchange Online PowerShell** (`Install-Module ExchangeOnlineManagement`, dann `Connect-ExchangeOnline`):
+   ```powershell
+   New-ServicePrincipal -AppId <Anwendungs-ID> -ObjectId <Objekt-ID der Unternehmensanwendung>
+   Add-MailboxPermission -Identity "rechnung@beispiel.at" -User <Objekt-ID der Unternehmensanwendung> -AccessRights FullAccess
+   Set-CASMailbox -Identity "rechnung@beispiel.at" -SmtpClientAuthenticationDisabled $false
+   ```
+6. **SMTP AUTH im Mandanten zulassen.** In neuen Mandanten ist es ausgeschaltet. Im Exchange Admin Center (admin.exchange.microsoft.com) unter Einstellungen → E-Mail-Fluss den Haken „SMTP AUTH-Protokoll für Ihre Organisation deaktivieren“ entfernen, oder per PowerShell:
+   ```powershell
+   Set-TransportConfig -SmtpClientAuthenticationDisabled $false
+   ```
+   Zeigt `Get-OrganizationConfig | Format-List IsDehydrated` den Wert `True`, wird die Änderung nicht wirksam, bis `Enable-OrganizationCustomization` ausgeführt wurde.
+
+Danach speichern und **„Verbindung testen“** drücken. Der Test holt ein Token und meldet sich am SMTP-Server an, ohne eine Mail zu senden. Änderungen in Exchange brauchen einige Minuten, in Einzelfällen länger.
+
+| Fehlermeldung des Tests | Bedeutung |
+|------------------------|-----------|
+| `AADSTS7000215` / `invalid_client` | Client-Secret falsch oder abgelaufen |
+| `AADSTS700016` / `unauthorized_client` | Anwendungs-ID oder Verzeichnis-ID falsch |
+| `5.7.139 … SmtpClientAuthentication is disabled for the Tenant` | SMTP AUTH im Mandanten noch aus (Schritt 6) |
+| `5.7.3 Authentication unsuccessful` | `SMTP.SendAsApp` ohne Administratorzustimmung, Service Principal oder Postfachrecht fehlt (Schritte 3–5), oder die Rechte sind noch nicht wirksam |
+| `5.7.60 SendAsDenied` | Das Postfach darf nicht als Absender verwendet werden |
+
+Ein abgelehntes Token wird verworfen und beim nächsten Versuch neu geholt, nachträglich vergebene Rechte greifen also ohne Neustart. Das Client-Secret muss vor seinem Ablauf erneuert und hier eingetragen werden, sonst schlägt der Versand fehl. Für den E-Mail-Verkehr mit dem Netzbetreiber (EDA-Postfach) gilt diese Einstellung nicht.
+
 ### Backup & Wiederherstellung
 
 Das System ermöglicht einen vollständigen Export der EEG-Daten als JSON-Snapshot und die Wiederherstellung aus einem solchen Snapshot.

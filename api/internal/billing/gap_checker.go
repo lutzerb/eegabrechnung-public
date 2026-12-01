@@ -225,7 +225,7 @@ func (g *GapChecker) sendHTMLEmail(ctx context.Context, eeg *domain.EEG, emailTy
 	msg.WriteString("\r\n")
 	msg.WriteString(htmlBody)
 
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	if err := invoice.SendLogged(ctx, g.emailLogRepo, cfg, eeg.ID, emailType, eeg.SMTPFrom, subject, nil, nil, []byte(msg.String())); err != nil {
 		g.log.Warn("gap-checker: email send failed", "eeg_id", eeg.ID, "error", err)
 	}

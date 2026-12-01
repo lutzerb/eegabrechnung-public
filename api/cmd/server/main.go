@@ -365,6 +365,9 @@ func main() {
 		}
 		r.Get("/eegs/{eegID}/mail-settings", eegHandler.GetMailSettings)
 		r.Put("/eegs/{eegID}/mail-settings", eegHandler.PutMailSettings)
+		r.Get("/eegs/{eegID}/smtp-auth", eegHandler.GetSMTPAuth)
+		r.Put("/eegs/{eegID}/smtp-auth", eegHandler.PutSMTPAuth)
+		r.Post("/eegs/{eegID}/smtp-auth/test", eegHandler.TestSMTPAuth)
 		r.Delete("/eegs/{eegID}", eegHandler.DeleteEEG)
 		r.Get("/eegs/{eegID}/members", eegHandler.ListMembers)
 

@@ -94,7 +94,7 @@ func (w *Worker) sendOperatorNotice(ctx context.Context, eeg *domain.EEG, emailT
 	msg.WriteString("\r\n")
 	msg.WriteString(htmlBody)
 
-	smtpCfg := invoicepkg.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	smtpCfg := invoicepkg.SMTPConfigFromEEG(eeg)
 	if err := invoicepkg.SendLogged(ctx, w.emailLogRepo, smtpCfg, eeg.ID, emailType, eeg.SMTPFrom, subject, nil, nil, []byte(msg.String())); err != nil {
 		w.log.Warn("operator notice email failed", "eeg_id", eeg.ID, "email_type", emailType, "error", err)
 		return

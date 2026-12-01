@@ -67,7 +67,7 @@ func (s *Sender) processEEG(ctx context.Context, eegID uuid.UUID) {
 		slog.Warn("mailqueue: load EEG", "eeg_id", eegID, "error", err)
 		return
 	}
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 
 	for {
 		items, err := s.outbox.ListDue(ctx, eegID, batchSize)

@@ -53,13 +53,13 @@ func SendLogged(
 // that may defer a message to the outbox (see mailqueue) log the outcome
 // themselves, so a temporary failure isn't logged as "failed" before the retry.
 func SendRaw(cfg SMTPConfig, to string, msgBytes []byte) error {
-	var auth smtp.Auth
-	if cfg.Username != "" {
-		host := cfg.Host
-		if idx := strings.Index(host, ":"); idx != -1 {
-			host = host[:idx]
-		}
-		auth = smtp.PlainAuth("", cfg.Username, cfg.Password, host)
+	auth, err := cfg.smtpAuth()
+	if err != nil {
+		return err
 	}
-	return smtp.SendMail(cfg.Host, auth, cfg.From, []string{to}, msgBytes)
+	err = smtp.SendMail(cfg.Host, auth, cfg.From, []string{to}, msgBytes)
+	if err != nil && cfg.OAuth != nil && strings.HasPrefix(err.Error(), "535") {
+		ForgetMicrosoftToken(*cfg.OAuth) // rejected login: don't keep reusing a possibly stale token
+	}
+	return err
 }

@@ -153,6 +153,11 @@ Energiegemeinschaften. Zentrale Konfigurationstabelle mit Preisen, Abrechnungspa
 | `smtp_user` | TEXT | Rechnungs-SMTP-Benutzername |
 | `smtp_password_enc` | TEXT | Rechnungs-SMTP-Passwort (AES-256-GCM verschlüsselt) |
 | `smtp_from` | TEXT | Rechnungs-SMTP-Absenderadresse |
+| `smtp_auth_mode` | TEXT | Anmeldeverfahren des Rechnungs-SMTP: `password` (Standard) oder `microsoft_oauth` (Migration `20261201100000`) |
+| `smtp_oauth_tenant_id` | TEXT | Verzeichnis-ID (Mandant) der eigenen Entra-App |
+| `smtp_oauth_client_id` | TEXT | Anwendungs-ID (Client) der eigenen Entra-App |
+| `smtp_oauth_client_secret_enc` | TEXT | Client-Secret (AES-256-GCM verschlüsselt) |
+| `smtp_oauth_secret_expires_at` | DATE | Ablaufdatum des Secrets (nur für den Hinweis in den Einstellungen) |
 | `logo_path` | TEXT | Pfad zur Logo-Datei |
 | `datev_revenue_account` | TEXT | DATEV Erlöskonto |
 | `datev_expense_account` | TEXT | DATEV Aufwandskonto |

@@ -228,7 +228,7 @@ Dieser Link läuft in 30 Minuten ab.`, fullName, link, sig)
 		"\r\n" +
 		body)
 
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	if err := invoice.SendLogged(context.Background(), h.emailLogRepo, cfg, eeg.ID, "portal_link", toEmail, subject, nil, nil, msg); err != nil {
 		slog.Error("sendPortalLinkEmail: failed to send", "error", err, "to", toEmail)
 	}
@@ -1407,7 +1407,7 @@ func (h *MemberPortalHandler) sendMandateChangedEmail(eegID uuid.UUID, member *d
 	if err != nil || eeg == nil || eeg.SMTPHost == "" || eeg.IsDemo {
 		return
 	}
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
@@ -1479,7 +1479,7 @@ func (h *MemberPortalHandler) sendEmailChangeVerificationLink(eegID uuid.UUID, n
 	if err != nil || eeg == nil || eeg.SMTPHost == "" || eeg.IsDemo {
 		return
 	}
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
@@ -1524,7 +1524,7 @@ func (h *MemberPortalHandler) sendEmailChangedNotifications(eegID uuid.UUID, mem
 	if err != nil || eeg == nil || eeg.SMTPHost == "" || eeg.IsDemo {
 		return
 	}
-	cfg := invoice.SMTPConfig{Host: eeg.SMTPHost, From: eeg.SMTPFrom, Username: eeg.SMTPUser, Password: eeg.SMTPPassword}
+	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
 	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)

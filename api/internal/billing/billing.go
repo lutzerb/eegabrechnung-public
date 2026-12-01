@@ -405,12 +405,7 @@ func (s *Service) SendAll(ctx context.Context, eegID uuid.UUID, billingRunID *uu
 	}
 	deferAll := false // set after the first temporary error: queue the rest without hammering the server
 
-	smtpCfg := invoice.SMTPConfig{
-		Host:     eeg.SMTPHost,
-		From:     eeg.SMTPFrom,
-		Username: eeg.SMTPUser,
-		Password: eeg.SMTPPassword,
-	}
+	smtpCfg := invoice.SMTPConfigFromEEG(eeg)
 
 	// The SMTP connection is opened lazily on the first message that actually
 	// needs sending, and reused for every subsequent one in this run — avoids
