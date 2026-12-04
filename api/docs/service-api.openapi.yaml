@@ -492,6 +492,77 @@ paths:
           description: Entfernt
         default:
           $ref: '#/components/responses/Error'
+  /eegs/{eegId}/participations:
+    parameters:
+    - $ref: '#/components/parameters/EegId'
+    get:
+      tags:
+      - Stammdaten
+      summary: Teilnahmefaktoren der Zählpunkte (Mehrfachteilnahme)
+      description: 'Teilnahmefaktor je Zählpunkt an dieser Gemeinschaft mit Gültigkeitszeitraum, aus den erfassten
+
+        Mehrfachteilnahmen. Zählpunkte ohne Eintrag erscheinen mit 100 % für die Dauer ihrer Registrierung
+
+        (`quelle: standard`). Ohne `stichtag` kommen alle Zeiträume, mit `stichtag` nur die an diesem
+
+        Wiener Kalendertag gültigen. Alle Einträge in einer Antwort, ohne Pagination (`next_cursor` ist immer `null`).
+
+
+        Hintergrund: Messwerte (`GET …/readings`) enthalten beim Bezug den vollen Messwert (G.01). Wer mit dem
+
+        gewichteten Verbrauch der Gemeinschaft rechnet (Σ Teilnahmefaktor × G.01), z. B. für die Optimierung
+
+        der Teilnahmefaktoren von Mitgliedern in mehreren Gemeinschaften, braucht dazu diese Faktoren.
+
+        '
+      operationId: getParticipations
+      parameters:
+      - name: zaehlpunkt
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^AT[0-9]{31}$
+      - name: stichtag
+        in: query
+        required: false
+        description: Wiener Kalendertag (YYYY-MM-DD)
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Participation'
+              example:
+                items:
+                - zaehlpunkt: AT0020000000000000000000012345678
+                  energierichtung: CONSUMPTION
+                  teilnahmefaktor: 60
+                  share_type: RC_L
+                  gueltig_ab: '2026-01-01'
+                  gueltig_bis: '2026-06-14'
+                  quelle: eintrag
+                - zaehlpunkt: AT0020000000000000000000012345678
+                  energierichtung: CONSUMPTION
+                  teilnahmefaktor: 40
+                  share_type: RC_L
+                  gueltig_ab: '2026-06-15'
+                  gueltig_bis: null
+                  quelle: eintrag
+                next_cursor: null
+        default:
+          $ref: '#/components/responses/Error'
   /eegs/{eegId}/readings:
     parameters:
     - $ref: '#/components/parameters/EegId'
@@ -2167,6 +2238,47 @@ components:
       - L2
       - L3
       description: L1 gemessen, L2 Ersatzwert, L3 fehlerhaft (zählt als fehlend), L0 ohne Angabe.
+    Participation:
+      type: object
+      required:
+      - zaehlpunkt
+      - energierichtung
+      - teilnahmefaktor
+      - gueltig_ab
+      - gueltig_bis
+      - quelle
+      properties:
+        zaehlpunkt:
+          type: string
+        energierichtung:
+          type: string
+          enum:
+          - CONSUMPTION
+          - GENERATION
+        teilnahmefaktor:
+          type: number
+          description: Prozent, größer 0 bis 100
+        share_type:
+          type: string
+          description: 'GC, RC_R, RC_L oder CC (nur bei `quelle: eintrag`)'
+        gueltig_ab:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: 'erster gültiger Tag; bei `standard` der Registrierungsbeginn (kann fehlen)'
+        gueltig_bis:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: 'letzter gültiger Tag; `null` = offen'
+        quelle:
+          type: string
+          enum:
+          - eintrag
+          - standard
+          description: '`eintrag` = erfasste Mehrfachteilnahme, `standard` = kein Eintrag, 100 % angenommen'
     Reading:
       type: object
       required:

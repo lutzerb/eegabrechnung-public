@@ -58,6 +58,8 @@ func runServiceOnly(log *slog.Logger) {
 		Tariffs:     repository.NewTariffRepository(pool),
 		EEGs:        eegRepo,
 		Readings:    repository.NewReadingRepository(pool),
+
+		Participations: repository.NewParticipationRepository(pool),
 	}
 
 	memberRepo := repository.NewMemberRepository(pool)

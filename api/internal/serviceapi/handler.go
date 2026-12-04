@@ -95,6 +95,10 @@ func Mount(r chi.Router, d *Deps) {
 				r.With(require(ScopePaymentsWrite)).Post("/eegs/{eegId}/payments/camt054", d.postCamt054)
 			}
 
+			if d.Master.Participations != nil {
+				r.With(require(ScopeMasterRead)).Get("/eegs/{eegId}/participations", d.getParticipations)
+			}
+
 			if d.Master.Readings != nil {
 				r.With(require(ScopeReadingsWrite)).Post("/eegs/{eegId}/readings", d.postReadings)
 				r.With(require(ScopeReadingsRead)).Get("/eegs/{eegId}/readings", d.getReadings)

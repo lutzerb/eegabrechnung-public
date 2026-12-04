@@ -43,7 +43,7 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 
 	d := NewDeps(&fakeKeys{}, &fakeIdem{}, &fakeAudit{}, &fakeEEGs{})
 	// Alle optionalen Routengruppen aktivieren (nur Registrierung, es werden keine Handler aufgerufen).
-	d.Master = &MasterData{Tariffs: &repository.TariffRepository{}, Readings: &repository.ReadingRepository{}}
+	d.Master = &MasterData{Tariffs: &repository.TariffRepository{}, Readings: &repository.ReadingRepository{}, Participations: &repository.ParticipationRepository{}}
 	d.Billing = &BillingDeps{}
 	d.Webhooks = &WebhookDeps{}
 	r := chi.NewRouter()

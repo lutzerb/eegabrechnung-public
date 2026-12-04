@@ -26,6 +26,8 @@ type MasterData struct {
 	Tariffs     *repository.TariffRepository
 	EEGs        *repository.EEGRepository
 	Readings    *repository.ReadingRepository
+	// Participations ist optional; ohne wird GET …/participations nicht registriert.
+	Participations *repository.ParticipationRepository
 }
 
 // UpsertResult beschreibt das Ergebnis eines Mitglieds-Upserts.
