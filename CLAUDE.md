@@ -408,26 +408,23 @@ Separate binary (`api/cmd/worker/`) activated via `docker compose --profile eda 
 |------|----------------|---------|
 | `MAIL` | `EDA_TRANSPORT=MAIL` (default) | Production — IMAP polling + SMTP send (per-EEG credentials from DB) |
 | `FILE` | `EDA_TRANSPORT=FILE` | Local testing — reads/writes XML files |
-| `PONTON` | `EDA_TRANSPORT=PONTON` | **NOT production-ready** — skeleton exists in `transport/ponton.go` but the Send/Poll logic does not match the real Ponton XP API and has never been tested against a live Ponton instance |
+| `PONTON` | `EDA_TRANSPORT=PONTON` | Alle EEGs über den PONTON X/P Messenger (Http Adapter) — siehe Abschnitt „PONTON X/P“; mit `EDA_TRANSPORT=MAIL` + `EDA_PONTON_URL` je EEG wählbar |
 
-### Ponton X/P Migration Plan
+### PONTON X/P (AS4) — implementiert (2026-12-03), je EEG wählbar
 
-**Trigger:** E-Mail-Gateway erlaubt max. 2.500 Nachrichten/Monat. Ab ~40 Mitgliedern mit je 2 Zählpunkten → Ponton X/P Pflicht (EDA GmbH Regelwerk).
+**Trigger:** E-Mail-Gateway erlaubt max. 2.500 Nachrichten/Monat. Ab ~40 Mitgliedern mit je 2 Zählpunkten → Ponton X/P Pflicht (EDA GmbH Regelwerk). Betriebsanleitung (Lizenz, Partner, Zertifikate, SchemaSets, Http Adapter, Listener): `docs/11-eda.md`.
 
-**Architektur:** Ponton Messenger (Java-App) läuft als Docker-Service; kommuniziert über AS4/HTTPS mit edanet. Unser Worker sendet via BWA HTTP POST, empfängt über Callback-Endpunkt (kein Polling mehr nötig):
+**Architektur:** Der Worker spricht den **Http Adapter** eines PONTON X/P Messengers (Doku 5.2.1, Kap. 18; HTTP **Basic** Auth, Messenger-User mit Rolle „HTTP-Adapter“) — kein BWA/Callback, kein Java-Adapter (Adapter 2.0 ist Java/Websocket). Messenger macht AS4/Energylink/Zertifikate; wir liefern/holen reines MaKo-XML (identisch zu MAIL).
 ```
-Worker → POST http://ponton-messenger:8080/xp/bwa/eda → edanet
-edanet → Ponton Callback → POST /api/internal/eda/inbound → Worker
+Worker ─POST {EDA_PONTON_URL}/outbound─▶ Messenger ─AS4─▶ Marktplattform
+Worker ◀GET  {EDA_PONTON_URL}/inbound ── Messenger ◀AS4── ponton-listener (443)
 ```
-
-**Implementierung (wenn nötig):**
-- Phase 1: EDA-Plattformvertrag + Ponton Service-Desk + Partner-Zertifikat + öffentliche HTTPS-URL + Firewall (SIA `217.x.x.x`)
-- Phase 2: `ponton-messenger` Docker-Service; GUI-Konfiguration (Partner-Profile, EDA-Schema, BWA-Backend-URL)
-- Phase 3: `transport/ponton.go` neu schreiben (BWA 3.0; Skeleton ist falsch); neuer Inbound-Endpunkt `POST /api/internal/eda/inbound` in `server.go`
-- Phase 4: Env-Var `EDA_PONTON_BWA_URL`; `pollLoop()` bei PONTON deaktivieren
-- Phase 5: Multi-Tenant via `X-ebms-from` AT-Code; Inbound-Routing über `eda_marktpartner_id` (bereits vorhanden)
-- Phase 6: Umschalten per `EDA_TRANSPORT`; unter Limit → MAIL, über Limit → PONTON
-
+- `transport/ponton.go`: `Send` = POST mit `X-MessageId` (Job-UUID), `X-BackendSenderId` (= `eeg.eda_marktpartner_id`, **Backend Partner ID des lokalen Partners im Messenger**), `X-BackendReceiverId` (Netzbetreiber `AT…`), `X-Filename`; optional `X-MessageType/-Version` aus `edanetProzessIDHistory` (`EDA_PONTON_SEND_TYPE_HEADERS`, Standard aus — Messenger erkennt per Namespace). 204 = ok, 400/401/5xx = Fehler (Worker-Retry/Backoff wie bisher). `Poll` = GET mit `X-DeleteAfterConfirmation: true`; jedes Dokument wird erst mit dem **nächsten** Abruf (`X-LastId`) bestätigt (Absturz → Redelivery → `message_id`-Dedup im Worker), 404 = leer. `SendAck` ist No-op, `/httpadapter/ack` wird nicht abgerufen.
+- `transport/inbound.go` `classifyInbound`: gemeinsame XML→`types.Message`-Klassifizierung für MAIL und PONTON (aus `mail.go` herausgelöst; neue Dokumenttypen nur dort ergänzen).
+- **Je EEG wählbar** (Migration `20261203100000`, `eegs.eda_transport` `MAIL`|`PONTON`, Default MAIL; `repository/eda_transport.go`, `GET/PUT /eegs/{eegID}/eda-transport`, PONTON nur mit Marktpartner-ID; UI EEG-Einstellungen › EDA). Worker-Modi: `EDA_TRANSPORT=MAIL` + gesetzte `EDA_PONTON_URL` = **Hybrid** (`Worker.WithPonton`; `sendJob` wählt je EEG; Inbound pollt Mailboxen *und* den Messenger, den aber nur, wenn mindestens eine EEG auf PONTON steht — eine veraltete URL in `.env` ist harmlos); `EDA_TRANSPORT=PONTON` = alle EEGs über den Messenger (ohne eegs.eda_transport). `ListEEGsWithIMAPCredentials` überspringt EEGs auf PONTON.
+- Env: `EDA_PONTON_URL` (Adapter-Root inkl. `/httpadapter`), `EDA_PONTON_USER`, `EDA_PONTON_PASSWORD`, `EDA_PONTON_SEND_TYPE_HEADERS`. Compose-Profil `ponton`: `ponton-postgres`, `ponton-xp` (Image `public.ecr.aws/ponton/xp-messenger:5.3.0` — nur dieser Tag existiert, kein `latest`; GUI nur `127.0.0.1:${PONTON_GUI_PORT}`), `ponton-listener`. Messenger braucht Postgres via `DATABASE_URL=jdbc:postgresql://…`; Volumes für `config` (Keystores/Partner/SchemaSets) und `data`.
+- **Verifiziert:** Transport gegen Fake-Http-Adapter nach Doku (`ponton_test.go`); Messenger- und Listener-Container starten mit unserem Compose; Basic-Auth des Adapters im Messenger-Jar bestätigt. **Nicht verifiziert (braucht Lizenz/EDA-Zugang):** echter Roundtrip über einen aktivierten Messenger mit EDA-SchemaSets, exakte `X-MessageType`-Werte der EDA-SchemaSets, Verhalten von `/outbound` bei unbekanntem Partner.
+- Messenger-Stolpersteine: Initialpasswort `xpadmin`/`xppass` ist abgelaufen (Wechsel nur per GUI, REST-Login schlägt fehl: „User credentials have expired“); bis zur Aktivierung loggt der Health-Probe alle 5 s „activation is not valid“; Server Connector/Http Adapter brauchen Messenger-Neustart; EDA-SchemaSets (`config/Schemata/`) sind im Image leer.
 
 ### FILE transport (local testing)
 ```bash
@@ -604,6 +601,7 @@ node my_test.mjs
 | `ONBOARDING_DRAFT_AUTOSAVE` | web | Default `false`. `true` = das öffentliche Beitrittsformular `/onboarding/[eegId]` speichert den Formularstand (inkl. IBAN und Zählpunkte) 7 Tage im `localStorage` des Browsers und stellt ihn beim nächsten Aufruf wieder her (Hinweis mit „Verwerfen“). Kein Wiederherstellen eines Entwurfs, dessen E-Mail nicht zur verifizierten passt; nach dem Absenden wird er gelöscht. Ist die Option aus, löscht die Seite einen vorhandenen Entwurf beim Aufruf |
 | `NEXTAUTH_SECRET` / `AUTH_SECRET` | web | next-auth session encryption key |
 | `EDA_TRANSPORT` | eda-worker | Transport mode: `MAIL` (default), `PONTON`, or `FILE` |
+| `EDA_PONTON_URL` / `EDA_PONTON_USER` / `EDA_PONTON_PASSWORD` | eda-worker | PONTON X/P Http Adapter (Root inkl. `/httpadapter`, Basic Auth); leer = kein Ponton |
 | `EDA_INBOX_DIR` | eda-worker | Directory to read inbound XML from (FILE mode, default `./test/eda-inbox`) |
 | `EDA_OUTBOX_DIR` | eda-worker | Directory to write outbound XML to (FILE mode, default `./test/eda-outbox`) |
 
@@ -644,7 +642,7 @@ Include the credential fields in the PUT body. Passwords are only written when n
 ## Local Backup
 Automated daily backup with BorgBackup (7-day retention). Set up 2026-04-16.
 
-- **Script**: `scripts/backup-eeg.sh` — pg_dump (custom format) + Docker volumes (invoices, documents) → Borg archive
+- **Script**: `scripts/backup-eeg.sh` — pg_dump (custom format) + Docker volumes (invoices, documents) → Borg archive; falls PONTON läuft zusätzlich `ponton/` (Messenger-DB-Dump + je ein tar der Volumes `ponton_config`, `ponton_data`, `ponton_addons`, `ponton_listener_config`, enthält private Schlüssel)
 - **Borg repo**: `/mnt/HC_Volume_103451728/backups/borg-eeg/` (no encryption, local only)
 - **Cron**: daily 02:00 UTC (`crontab -l` as current user)
 - **Log**: `/mnt/HC_Volume_103451728/backups/backup.log`

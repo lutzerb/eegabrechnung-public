@@ -228,7 +228,7 @@ Das Schema 01.20 der ECMPList verlangt ein zusätzliches Feld `DataType`; dessen
 
 Fachlich wichtig: Die Abmeldung erfolgt ausschließlich über den Zustimmungswiderruf `CM_REV_SP` beziehungsweise den Mitglieder-Austritt, der daraus automatisch Widerrufe für alle aktiven Zählpunkte erzeugt. Eine gespeicherte `ConsentId` (aus der Anmeldebestätigung) ist dafür Voraussetzung.
 
-Hinweis: Eine Ponton-XP-Anbindung ist im Code angelegt, aber derzeit nicht als produktionsreif dokumentiert.
+Hinweis: Als zusätzlicher Übertragungsweg ist PONTON X/P (AS4) je EEG wählbar (Compose-Profil `ponton`, Anleitung in `docs/11-eda.md`). Er ist gegen den dokumentierten Http Adapter getestet, aber noch nicht gegen eine aktivierte EDA-Instanz im Echtbetrieb erprobt.
 
 ## Architektur in Kurzform
 
@@ -420,7 +420,6 @@ Erneuerbare-Energie-Gemeinschaft (EEG), gemeinschaftliche Erzeugungsanlage (GEA)
 
 Themen, die als Nächstes spannend sind und bei denen ich mich auch über Beiträge freue:
 
-- Ponton X/P-Anbindung
 - P2P und EVA laut ElWG-Novelle vollständig ausbauen
   - EDA-Prozessdetails (u. a. `ShareType`, Nahebereich), P2P-Abrechnung (Erzeuger als Rechnungssteller, frei vereinbarter Preis) und EVA-Besonderheiten (alle Zählpunkte beim selben Inhaber)
 
@@ -431,7 +430,7 @@ Themen, die als Nächstes spannend sind und bei denen ich mich auch über Beitr�
 - Die BEG-Unterstützung (mehrere Netzbetreiber, zählpunktweises EDA-Routing) ist implementiert, aber noch weniger praxiserprobt als der EEG-/GEA-Betrieb.
 - P2P und EVA sind derzeit nur ein Gerüst: Gemeinschaftstyp, Marktpartner-ID-Präfix und Mehrfach-Netzbetreiber-Verhalten wie bei der BEG. Die Prozessdetails der Novelle und eine eigene P2P-/EVA-Abrechnung sind noch nicht umgesetzt; der `ShareType` wird weiterhin wie bei EEG/GEA gesendet. Mehrere Netzbetreiber sind für P2P/EVA offiziell erst ab ca. April 2027 vorgesehen.
 - EDA per Mail ist der primäre reale Betriebsweg.
-- Ponton ist derzeit kein offiziell produktionsreifer Standardpfad.
+- PONTON X/P ist implementiert, aber noch nicht im Echtbetrieb mit einer aktivierten EDA-Anbindung erprobt; E-Mail bleibt der Standardweg.
 - Wer das Tool öffentlich oder produktiv betreibt, sollte TLS, Backups, Monitoring und Secret-Management sauber selbst aufsetzen.
 
 ## Support

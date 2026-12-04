@@ -118,7 +118,13 @@ services:
       DATABASE_URL: "postgres://${POSTGRES_USER:-eegabrechnung}:${POSTGRES_PASSWORD:-eegabrechnung}@eegabrechnung-postgres:5432/${POSTGRES_DB:-eegabrechnung}?sslmode=disable"
       CREDENTIAL_ENCRYPTION_KEY: "${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY must be set}"
       EDA_TRANSPORT: "${EDA_TRANSPORT:-MAIL}"
-      EDA_PONTON_URL: "${EDA_PONTON_URL:-http://ponton-xp:6060/ponton/eda/webservice/outbound}"
+      # PONTON X/P: Http-Adapter des Messengers inkl. /httpadapter, z. B. http://ponton-xp:8081/httpadapter.
+      # Leer = kein Ponton. Mit EDA_TRANSPORT=MAIL wählt je EEG eegs.eda_transport (EEG-Einstellungen › EDA),
+      # mit EDA_TRANSPORT=PONTON laufen alle EEGs über den Messenger. Einrichtung: docs/11-eda.md
+      EDA_PONTON_URL: "${EDA_PONTON_URL:-}"
+      EDA_PONTON_USER: "${EDA_PONTON_USER:-}"
+      EDA_PONTON_PASSWORD: "${EDA_PONTON_PASSWORD:-}"
+      EDA_PONTON_SEND_TYPE_HEADERS: "${EDA_PONTON_SEND_TYPE_HEADERS:-false}"
       EDA_POLL_INTERVAL: "${EDA_POLL_INTERVAL:-60s}"
       EDA_INBOX_DIR: "${EDA_INBOX_DIR:-./test/eda-inbox}"
       EDA_OUTBOX_DIR: "${EDA_OUTBOX_DIR:-./test/eda-outbox}"
@@ -224,6 +230,68 @@ services:
   # Requires CLOUDFLARE_TUNNEL_TOKEN in .env.
   # Public hostname is configured in the Cloudflare Zero Trust dashboard:
   #   onboarding.eegwn.at → http://eegabrechnung-web:3000
+  # ── PONTON X/P (Profil: ponton) ───────────────────────────────────────────────
+  # Messenger + Listener + eigene Postgres für den EDA-Transport über AS4 (statt
+  # edanet-E-Mail-Gateway). Aktivierung/Lizenz, Partner, Zertifikate, SchemaSets und der
+  # Http Adapter werden in der Messenger-Oberfläche eingerichtet — siehe docs/11-eda.md.
+  #   docker compose --profile eda --profile ponton up -d
+  ponton-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ponton
+      POSTGRES_PASSWORD: "${PONTON_DB_PASSWORD:-}"
+      POSTGRES_DB: ponton
+    volumes:
+      - ponton_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ponton -d ponton"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    profiles:
+      - ponton
+
+  ponton-xp:
+    image: public.ecr.aws/ponton/xp-messenger:5.3.0
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "jdbc:postgresql://ponton-postgres:5432/ponton"
+      DATABASE_USER: ponton
+      DATABASE_PASSWORD: "${PONTON_DB_PASSWORD:-}"
+    ports:
+      # Verwaltungsoberfläche + REST-API (HTTPS, selbstsigniertes Zertifikat) — nur lokal erreichbar,
+      # z. B. per SSH-Tunnel. Port des Http Adapters (Server Connector HTTP_ADAPTER, z. B. 8081)
+      # bleibt im Docker-Netz; der Worker erreicht ihn als http://ponton-xp:8081/httpadapter.
+      - "127.0.0.1:${PONTON_GUI_PORT:-8443}:8443"
+      # Eingebauter Empfang (Server Connector HTTPS, Service LISTENERS, Port 4443) als Alternative zum
+      # separaten Listener. Standard nur lokal; öffentlich mit PONTON_INBOUND_BIND=0.0.0.0.
+      - "${PONTON_INBOUND_BIND:-127.0.0.1}:${PONTON_INBOUND_PORT:-4443}:4443"
+    volumes:
+      - ponton_config:/dist-messenger/config
+      - ponton_data:/dist-messenger/data
+      # EDA-Patches (Webservice-Adapter, Config/SchemaSets) werden hier installiert
+      - ponton_addons:/dist-messenger/addons
+    depends_on:
+      ponton-postgres:
+        condition: service_healthy
+    profiles:
+      - ponton
+
+  # Listener: nimmt eingehende AS4-Nachrichten der Marktplattform entgegen (öffentlich, 443) und
+  # reicht sie an den Messenger weiter (Port 9000 nur im Docker-Netz). Eigenes Profil
+  # "ponton-listener", nicht nötig, wenn der Messenger selbst empfängt; Hostname/IP muss im Listener-Zertifikat stehen (SAN).
+  ponton-listener:
+    image: public.ecr.aws/ponton/xp-listener:5.3.0
+    restart: unless-stopped
+    ports:
+      - "${PONTON_LISTENER_PORT:-443}:443"
+    volumes:
+      - ponton_listener_config:/dist-listener/config
+      - ponton_listener_logs:/dist-listener/logs
+    profiles:
+      - ponton-listener
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate run
@@ -289,6 +357,12 @@ services:
       - caddy
 
 volumes:
+  ponton_db_data:
+  ponton_config:
+  ponton_data:
+  ponton_addons:
+  ponton_listener_config:
+  ponton_listener_logs:
   eegabrechnung_postgres_data:
   eegabrechnung_invoice_data:
   eegabrechnung_document_data:

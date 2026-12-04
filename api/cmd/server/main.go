@@ -351,6 +351,8 @@ func main() {
 		// Grußformel der Portal-Mails (eegs.mail_signature, leer = „Ihr EEG-Team").
 		r.Get("/eegs/{eegID}/eda-share-type", eegHandler.GetEdaShareType)
 		r.Put("/eegs/{eegID}/eda-share-type", eegHandler.PutEdaShareType)
+		r.Get("/eegs/{eegID}/eda-transport", eegHandler.GetEdaTransport)
+		r.Put("/eegs/{eegID}/eda-transport", eegHandler.PutEdaTransport)
 		// Now-Cast: standardmäßig aus. Ohne NOWCAST_ENABLED=true gibt es diese
 		// Routen nicht (404), und die Web-Oberfläche blendet Tab und Felder aus.
 		if os.Getenv("NOWCAST_ENABLED") == "true" {

@@ -513,6 +513,7 @@ func (r *EEGRepository) ListEEGsWithIMAPCredentials(ctx context.Context) ([]*dom
 	      FROM eegs e
 	      JOIN organizations ON organizations.id = e.organization_id
 	      WHERE eda_imap_host IS NOT NULL AND eda_imap_user IS NOT NULL AND eda_imap_password_enc IS NOT NULL
+	        AND e.eda_transport = 'MAIL'
 	      ORDER BY e.name`
 	rows, err := r.db.Query(ctx, q)
 	if err != nil {

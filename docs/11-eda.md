@@ -115,8 +115,185 @@ docker compose --profile eda up
 | Modus | Aktivierung | Verwendungszweck |
 |-------|-------------|-----------------|
 | `MAIL` | `EDA_TRANSPORT=MAIL` (Standard) | Produktion — IMAP-Polling + SMTP-Versand |
-| `PONTON` | `EDA_TRANSPORT=PONTON` | Vorgesehen für Ponton X/P — noch nicht produktionsreif |
+| `PONTON` | `EDA_TRANSPORT=PONTON` | Alle EEGs über den PONTON X/P Messenger (siehe unten) |
 | `FILE` | `EDA_TRANSPORT=FILE` | Lokales Testen — liest/schreibt XML-Dateien |
+
+### PONTON X/P (AS4) als zusätzlicher Übertragungsweg
+
+Das edanet-E-Mail-Gateway erlaubt höchstens 2.500 Nachrichten pro Monat. Wer darüber liegt, muss
+über einen eigenen AS4-Zugang (PONTON X/P) mit der EDA-Marktplattform kommunizieren. PONTON X/P
+läuft **neben** dem E-Mail-Weg: Der Übertragungsweg wird **je EEG** gewählt, alle anderen EEGs
+bleiben unverändert auf E-Mail.
+
+**Architektur**
+
+```
+Worker ──POST /httpadapter/outbound──▶ PONTON X/P Messenger ──AS4──▶ Marktplattform / Netzbetreiber
+Worker ◀─GET  /httpadapter/inbound───  Messenger ◀──AS4── Listener (öffentlich, 443)
+```
+
+Der Messenger übernimmt AS4-Verpackung, Signatur/Verschlüsselung (Energylink) und Zertifikate. Der
+Worker spricht ausschließlich den **Http Adapter** des Messengers (HTTP Basic, Benutzer mit der Rolle
+„HTTP-Adapter“) und übergibt bzw. holt reines MaKo-XML — derselbe XML-Inhalt wie bei E-Mail.
+
+- Ausgehend: Absender (`X-BackendSenderId`) = Marktpartner-ID der EEG (`RC…`/`GC…`/`CC…`), Empfänger
+  (`X-BackendReceiverId`) = Netzbetreiber (`AT…`); `X-MessageId` = Job-UUID (Wiederholungen behalten die ID).
+  `204` = vom Messenger angenommen, `400` = abgelehnt (Text wird als Fehler gespeichert, Retry mit Backoff).
+- Eingehend: Der Worker holt Dokumente mit `X-DeleteAfterConfirmation: true` und bestätigt jedes erst mit
+  dem **nächsten** Abruf (`X-LastId`) — ein Absturz führt höchstens zu einer erneuten Zustellung, die über die
+  `message_id`-Deduplizierung verworfen wird. Die Auswertung (CR_MSG, CPDocument, ECMPList …) ist dieselbe wie bei E-Mail.
+- Die AS4-Quittungen (ACKs) behandelt der Messenger selbst; der Worker ruft `/httpadapter/ack` nicht ab.
+
+#### Eigenen PONTON X/P aufsetzen — Schritt für Schritt
+
+Stand: Messenger/Listener 5.3.0. Die Schritte 1–5 sind so durchgespielt. Ab der Lizenzaktivierung ist die
+Anleitung aus den PONTON-Handbüchern abgeleitet und **noch nicht erprobt** (kein Zertifikat, keine Lizenz,
+kein Nachrichtenaustausch). `example.at` durch die eigene Domain ersetzen.
+
+**Vorab besorgen**
+
+- Vertrag mit der EDA GmbH, PONTON-Lizenz (Produktivbetrieb; Konditionen bei EDA/PONTON erfragen)
+- EDA-Config-Patch (enthält die SchemaSets und die Agreement-Vorlage „EDA“) und ggf. EDA-Webservice-Adapter;
+  beides ist nicht im Docker-Image
+- Server mit öffentlicher IP, freiem Port 443 und eigenem DNS-Namen
+
+**1. Container starten**
+
+```bash
+# .env
+PONTON_DB_PASSWORD=<openssl rand -hex 24>
+COMPOSE_PROFILES=ponton          # ggf. an vorhandene Profile anhängen: cloudflare,ponton
+
+docker compose up -d ponton-postgres ponton-xp
+# separater Listener (Schritt 4, Variante A): zusätzlich
+docker compose --profile ponton-listener up -d ponton-listener
+```
+
+Solange die Lizenz fehlt und Messenger und Listener nicht verbunden sind, zeigen beide Container „unhealthy“.
+Das ist erwartet (Health-Check: `Activation Invalid` bzw. HTTP 503).
+
+**2. Oberfläche öffnen**
+
+Sie hört nur auf `127.0.0.1:8443` des Servers. Vom eigenen Rechner:
+
+```bash
+ssh -L 8443:127.0.0.1:8443 <benutzer>@<server>
+```
+
+Dann `https://127.0.0.1:8443`. Fragt der Browser nach einem **Client-Zertifikat**: *Abbrechen*. Die Warnung zum
+selbstsignierten Zertifikat bestätigen. Erster Login `xpadmin` / `xppass`; das Passwort **sofort ändern**.
+
+**3. EDA-Patches installieren**
+
+Der Patcher des Messengers (`patch.jar` nach `update/`) scheitert im Container, weil `addons/` ein Volume ist
+(er will das Verzeichnis beim Backup löschen). Stattdessen die Signatur prüfen (`jarsigner -verify patch.jar`,
+Signierer PONTON GmbH), in `META-INF/diff` bestätigen, dass nur Dateien hinzugefügt werden (`ADD`), und je Patch:
+
+```bash
+unzip patch.jar 'dist/addons/*' -d patch
+C=$(docker compose ps -q ponton-xp)
+docker cp patch/dist/addons/. $C:/dist-messenger/addons/
+docker exec -u 0 $C chown -R 10001:10001 /dist-messenger/addons
+docker restart $C
+```
+
+Im Log erscheinen dann `Found XP AddOn …` und `Found agreement template 'EDA'`. Der Webservice-Adapter (`eda.jar`)
+wird von eegabrechnung **nicht gebraucht** (wir nutzen den Http Adapter). Ohne Konfiguration meldet er beim Start
+einen Fehler; soll er laufen, `eda.properties` unter *Pluggable Adapter Settings* hochladen und neu starten.
+
+> Offen: Das Config-Patch 3.7.29 kennt `CR_REQ_PT` nur in Version 03.00, eegabrechnung verwendet 04.10/04.30.
+> Vor dem Produktivbetrieb mit PONTON/EDA klären.
+
+**4. Messenger mit dem Listener verbinden**
+
+*Messenger › Settings › Listener connection*: aktiviert, Adresse `ponton-listener`, Port `9000`,
+Data connection count `3`, SSL an. Zeitnah erledigen: Der Listener akzeptiert die erste Messenger-Instanz, die sich
+verbindet. Kontrolle (`totalDataConnections` > 0):
+
+```bash
+docker compose exec ponton-listener sh -c 'curl -sk https://localhost:9000/api/health'
+```
+
+Der Messenger übernimmt dabei die Listener-Zertifikate in seine Datenbank.
+
+> **Variante A (oben): separater Listener**, Compose-Profil `ponton-listener`.
+> **Variante B: ohne Listener** (alles auf einem Host). Statt Schritt 4: *Messenger Settings › Connectors* neuer
+> Connector **HTTPS**, Port **4443**, Service **nur `LISTENERS`**; die Listener connection deaktivieren; in `.env`
+> `PONTON_INBOUND_BIND=0.0.0.0` (Host-Port `PONTON_INBOUND_PORT`, Standard 4443); `docker compose up -d ponton-xp`.
+> Empfangsadresse ist dann `https://as4.example.at:4443/pontonxp/SoapListener`, in der Firewall 4443 statt 443
+> öffnen, und das SSL-Zertifikat wird unter **Server certificate** beantragt (nicht unter Listener Certificates).
+> Geprüft: Port antwortet, Verwaltung ist dort nicht erreichbar. Der Connector hat standardmäßig
+> `ClientAuthentication none`, verlangt also **kein Client-Zertifikat**; mit PONTON/EDA klären.
+
+**5. Öffentliche Erreichbarkeit**
+
+- DNS: `A`-Record `as4.example.at` → Server-IP. Bei Cloudflare **DNS only** (graue Wolke). Kein AAAA-Record,
+  solange IPv6 nicht getestet ist.
+- **Kein Cloudflare-Tunnel/-Proxy für den Listener:** TLS muss am Listener enden, weil er das Client-Zertifikat der
+  Gegenstelle prüft und sein eigenes, von PONTON ausgestelltes Zertifikat zeigen muss.
+- Firewall: nur **TCP 443 eingehend**. 8443, 9000 und der Port des Http Adapters bleiben zu. Wer eine Firewall neu
+  anlegt, darf SSH (22) nicht vergessen.
+- Test **von außerhalb** (ein Test vom Server selbst durchläuft die Firewall nicht):
+  `openssl s_client -connect as4.example.at:443 </dev/null | grep subject` bzw. unter Windows
+  `Test-NetConnection as4.example.at -Port 443`. Anfangs erscheint `CN=localhost`.
+
+**6. Lizenz aktivieren**
+
+Test (bis 60 Tage): *Messenger › Activation › Mail Activation Request*, Text samt BEGIN/END-Zeilen an
+`activation@ponton.de`, Antwort über *Install Activation/License* einfügen. Die Frist erst starten, wenn
+Zertifikate und Zugang absehbar sind. Produktivlizenzen werden über denselben Dialog installiert.
+
+**7. Backup vor den Zertifikatsanträgen**
+
+Die privaten Schlüssel liegen in der Messenger-Datenbank. `scripts/backup-eeg.sh` sichert Datenbank und Volumes mit
+(Containernamen und Borg-Pfad ggf. anpassen). `.env` und Schlüsselpasswörter getrennt aufbewahren.
+
+**8. Zwei verschiedene Zertifikate**
+
+| | SSL (Listener) | Partner |
+|---|---|---|
+| Zweck | HTTPS-Empfang | Signieren/Verschlüsseln der Nachrichten |
+| Beantragen unter | *Listener › Listener Certificates* | beim lokalen Partner |
+| Common Name | FQDN bzw. IP (`as4.example.at`) | Partner-ID (`AT…`) |
+
+Listener-Antrag: beim `CN=localhost`-Eintrag *Request certificate*; Certificate name und SAN = DNS-Name,
+Organisation = rechtlicher Name, dauerhaft gelesene E-Mail, Land, RSA 4096, neues Passwort (Passwortmanager). Den
+CSR als Ticket im PONTON Service Desk einreichen (der Messenger verschickt ihn nicht selbst), danach **nicht erneut
+beantragen** und den Eintrag nicht löschen. Das ausgestellte Zertifikat über *Install Certificate* einspielen.
+Welche Partner-ID für das Partner-Zertifikat gilt, vorab mit EDA/PONTON klären.
+
+**9. Partner, Agreements, Http Adapter**
+
+1. **Lokaler Partner je EEG**: **Backend Partner ID = Marktpartner-ID der EEG** (z. B. `RC123456`), dazu die
+   Partner-ID und das Partner-Zertifikat.
+2. **Remote-Partner / Agreements**: Netzbetreiber (`AT…`) bzw. Marktplattform mit Agreement (Vorlage „EDA“),
+   „Create/Process Energylink XML format“ aktivieren.
+3. **Http Adapter**: *Server Connector* mit Service `HTTP_ADAPTER` und Port (z. B. 8081) anlegen, unter
+   *Http Adapter* einen Adapter mit demselben Port erstellen, Benutzer mit Rolle „HTTP-Adapter“ anlegen,
+   **Messenger neu starten**. Swagger: `http://<host>:8081/httpadapter/swagger-ui/index.html`.
+4. Öffentliche Empfangsadresse (`https://as4.example.at`) bei EDA/den Partnern hinterlegen.
+
+**10. Worker umstellen** (siehe unten). Zuerst mit einer einzelnen EEG beginnen.
+
+**Worker aktivieren** (`.env`):
+
+```bash
+EDA_TRANSPORT=MAIL                           # Standard: je EEG wählbar; PONTON = alle EEGs über den Messenger
+EDA_PONTON_URL=http://ponton-xp:8081/httpadapter
+EDA_PONTON_USER=<Messenger-Benutzer mit HTTP-Adapter-Rolle>
+EDA_PONTON_PASSWORD=<…>
+# optional: zusätzlich X-MessageType/-Version (z. B. CM_REV_SP / 01.30) senden
+EDA_PONTON_SEND_TYPE_HEADERS=false
+```
+
+Danach `docker compose build eegabrechnung-eda-worker && docker compose up -d --force-recreate eegabrechnung-eda-worker`
+und in den **EEG-Einstellungen › EDA** den „Übertragungsweg der EDA-Nachrichten“ der gewünschten EEG auf
+*PONTON X/P Messenger* stellen (`PUT /api/v1/eegs/{eegID}/eda-transport`, braucht die Marktpartner-ID der EEG).
+Für EEGs auf PONTON wird das IMAP-Postfach nicht mehr abgefragt; Nachrichten, die danach noch per E-Mail eintreffen,
+werden nicht mehr verarbeitet. Zum Zurückstellen auf *E-Mail* genügt dieselbe Einstellung.
+
+Hinweis: Solange keine EEG auf PONTON steht, ist der Worker ohne Messenger-Verkehr — eine gesetzte `EDA_PONTON_URL`
+verursacht dann weder Abrufe noch Fehler.
 
 ### FILE Transport (lokales Testen)
 

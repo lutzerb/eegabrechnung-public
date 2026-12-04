@@ -39,6 +39,10 @@ var viennaLoc = func() *time.Location {
 type Worker struct {
 	db               *pgxpool.Pool
 	transport        types.Transport // used for FILE and PONTON modes
+	// ponton is the shared PONTON X/P transport in MAIL mode ("hybrid"): EEGs whose
+	// eegs.eda_transport is PONTON send and receive through it, all others keep
+	// using their own edanet mailbox. nil = no Messenger configured.
+	ponton           types.Transport
 	transportMode    string
 	encKey           []byte // AES-256 key for decrypting per-EEG credentials
 	pollInterval     time.Duration
@@ -65,6 +69,13 @@ type Worker struct {
 	// concurrent/back-to-back sends can't hit the same account without spacing.
 	smtpRateMu     sync.Mutex
 	smtpNextSendAt map[string]time.Time
+}
+
+// WithPonton enables hybrid operation in MAIL mode: EEGs switched to the PONTON
+// transport (eegs.eda_transport) use tr, everyone else stays on e-mail.
+func (w *Worker) WithPonton(tr types.Transport) *Worker {
+	w.ponton = tr
+	return w
 }
 
 // NewWorker creates a Worker. pollInterval controls how often the transport
@@ -211,11 +222,40 @@ func (w *Worker) poll(ctx context.Context) {
 // For MAIL mode, it polls each EEG's individual IMAP mailbox.
 func (w *Worker) receiveInbound(ctx context.Context) error {
 	if w.transportMode == "MAIL" {
-		return w.receiveInboundPerEEG(ctx)
+		err := w.receiveInboundPerEEG(ctx)
+		if w.ponton != nil {
+			// The Messenger is polled independently of the mailboxes: a failing IMAP
+			// account must not hold back Ponton documents and vice versa.
+			if perr := w.receiveInboundPonton(ctx); perr != nil {
+				w.log.Error("ponton inbound poll failed", "error", perr)
+				if err == nil {
+					err = perr
+				}
+			}
+		}
+		return err
 	}
 	msgs, err := w.transport.Poll(ctx)
 	if err != nil {
 		return fmt.Errorf("transport.Poll: %w", err)
+	}
+	return w.processInboundMessages(ctx, msgs)
+}
+
+// receiveInboundPonton drains the shared Messenger and processes what arrived.
+func (w *Worker) receiveInboundPonton(ctx context.Context) error {
+	// Only talk to the Messenger once at least one EEG actually uses it, so a
+	// configured-but-unused (or stale) EDA_PONTON_URL causes no traffic or errors.
+	ids, err := w.eegRepo.PontonMarktpartnerIDs(ctx)
+	if err != nil {
+		return fmt.Errorf("list ponton EEGs: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	msgs, err := w.ponton.Poll(ctx)
+	if err != nil {
+		return fmt.Errorf("ponton Poll: %w", err)
 	}
 	return w.processInboundMessages(ctx, msgs)
 }
@@ -2007,6 +2047,19 @@ func (w *Worker) sendJob(ctx context.Context, job edaJob) (*types.Message, error
 		eeg, err := w.eegRepo.GetByIDInternal(ctx, job.payload.EegID)
 		if err != nil || eeg == nil {
 			return nil, fmt.Errorf("EEG %s not found for MAIL send: %w", job.payload.EegID, err)
+		}
+		// Per-EEG choice of the transport. A read error falls back to MAIL: that is
+		// the pre-Ponton behaviour and never silently loses the message.
+		edaTransport, terr := w.eegRepo.EdaTransport(ctx, job.payload.EegID)
+		if terr != nil {
+			w.log.Warn("eda transport lookup failed, using MAIL", "eeg_id", job.payload.EegID, "error", terr)
+			edaTransport = repository.EdaTransportMail
+		}
+		if edaTransport == repository.EdaTransportPonton {
+			if w.ponton == nil {
+				return nil, fmt.Errorf("EEG %s is set to the PONTON transport but the worker has no Ponton configured (EDA_PONTON_URL)", eeg.Name)
+			}
+			return msg, w.ponton.Send(ctx, msg)
 		}
 		if err := w.reserveSMTPSlot(ctx, eeg.EDASmtpHost+"|"+eeg.EDASmtpUser); err != nil {
 			return nil, fmt.Errorf("reserve SMTP slot: %w", err)

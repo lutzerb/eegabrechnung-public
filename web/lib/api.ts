@@ -620,6 +620,24 @@ export async function updateEdaShareType(token: string, eegId: string, shareType
   });
 }
 
+// Übertragungsweg der EDA-Nachrichten je EEG (eegs.eda_transport): MAIL = edanet-Gateway,
+// PONTON = PONTON X/P Messenger.
+export interface EdaTransportSettings {
+  transport: "MAIL" | "PONTON";
+  selectable: string[];
+}
+
+export async function getEdaTransport(token: string, eegId: string): Promise<EdaTransportSettings> {
+  return apiFetch<EdaTransportSettings>(`/eegs/${eegId}/eda-transport`, token);
+}
+
+export async function updateEdaTransport(token: string, eegId: string, transport: string): Promise<EdaTransportSettings> {
+  return apiFetch<EdaTransportSettings>(`/eegs/${eegId}/eda-transport`, token, {
+    method: "PUT",
+    body: JSON.stringify({ transport }),
+  });
+}
+
 // Now-Cast-Stammdaten: Wetterstandort der EEG (Gemeindeebene, zwei Nachkommastellen)
 // und Anlagendaten je Erzeugungszählpunkt (kWp, Speicher). null = nicht gesetzt.
 export interface KapazitaetTag {

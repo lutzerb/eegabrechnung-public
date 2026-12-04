@@ -6,7 +6,7 @@ import { getEEG, updateEEG, UpdateEEGRequest } from "@/lib/api";
 import { eegDisplayName } from "@/lib/eeg-display-name";
 import { ValidatedInput } from "@/components/validated-input";
 import { BackupRestoreSection } from "@/components/backup-restore-section";
-import { getMailSettings, updateMailSettings, getEdaShareType, updateEdaShareType, getSmtpAuth, updateSmtpAuth, testSmtpAuth } from "@/lib/api";
+import { getMailSettings, updateMailSettings, getEdaShareType, updateEdaShareType, getEdaTransport, updateEdaTransport, getSmtpAuth, updateSmtpAuth, testSmtpAuth } from "@/lib/api";
 import { getNowcastStammdaten, updateNowcastStandort, getNowcastFreigabe } from "@/lib/api";
 import { parseDecimalInput } from "@/lib/decimal-input";
 import { DeleteEEGSection } from "@/components/delete-eeg-section";
@@ -134,6 +134,11 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
   const edaShareType = await getEdaShareType(session.accessToken!, eegId).catch(() => ({
     share_type: "",
     effective: "",
+    selectable: [] as string[],
+  }));
+
+  const edaTransport = await getEdaTransport(session.accessToken!, eegId).catch(() => ({
+    transport: "MAIL" as const,
     selectable: [] as string[],
   }));
 
@@ -336,6 +341,10 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
       revalidatePath(`/eegs/${eegId}/settings`);
       revalidatePath(`/eegs/${eegId}`);
       await updateMailSettings(session.accessToken!, eegId, (formData.get("mail_signature") as string) || "");
+      const edaTransportValue = formData.get("eda_transport") as string | null;
+      if (edaTransportValue && edaTransportValue !== edaTransport.transport) {
+        await updateEdaTransport(session.accessToken!, eegId, edaTransportValue);
+      }
       if (edaShareType.selectable.length > 0) {
         await updateEdaShareType(session.accessToken!, eegId, (formData.get("eda_share_type") as string) || "");
       }
@@ -1276,6 +1285,19 @@ export default async function EEGSettingsPage({ params, searchParams }: Props) {
                   Wird vorab für die gesamte Gemeinschaft festgelegt und in Anmeldung sowie Teilnahmefaktor-Änderungen an den Netzbetreiber übermittelt.
                 </p>
               </div>
+              {edaTransport.selectable.length > 0 && (
+                <div>
+                  <label className={labelClass}>Übertragungsweg der EDA-Nachrichten</label>
+                  <select name="eda_transport" defaultValue={edaTransport.transport} className={inputClass}>
+                    <option value="MAIL">E-Mail (edanet-Gateway, Standard)</option>
+                    <option value="PONTON">PONTON X/P Messenger</option>
+                  </select>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Nur umstellen, wenn der PONTON X/P Messenger eingerichtet ist und die Marktpartner-ID dieser EEG dort als lokaler Partner hinterlegt wurde.
+                    Das Postfach unten wird dann für diese EEG nicht mehr abgefragt, ausgehende Nachrichten gehen über den Messenger.
+                  </p>
+                </div>
+              )}
               {edaShareType.selectable.length > 0 && (
                 <div>
                   <label className={labelClass}>Gemeinschaftsart gegenüber dem Netzbetreiber (ECType)</label>

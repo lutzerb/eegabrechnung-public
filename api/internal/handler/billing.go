@@ -677,6 +677,11 @@ func (h *BillingHandler) SendAllInvoices(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Der Versand ist synchron und dauert bei vielen Rechnungen (gedrosselt) länger
+	// als der globale WriteTimeout (60 s); sonst bricht die Verbindung ab und der
+	// Aufrufer sieht "fetch failed", obwohl die Mails rausgehen.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+
 	result, err := h.billingSvc.SendAll(r.Context(), eeg.ID, billingRunID, req.Note)
 	if err != nil {
 		jsonError(w, "send all failed: "+err.Error(), http.StatusInternalServerError)

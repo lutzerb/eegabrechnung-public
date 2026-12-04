@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lutzerb/eegabrechnung/internal/eda/edaversion"
 	"github.com/lutzerb/eegabrechnung/internal/eda/types"
-	edaxml "github.com/lutzerb/eegabrechnung/internal/eda/xml"
 	"github.com/lutzerb/eegabrechnung/internal/mailutil"
 )
 
@@ -350,12 +349,12 @@ func (t *MailTransport) Poll(ctx context.Context) ([]*types.Message, error) {
 			t.log.Warn("IMAP message has empty body — storing as parse error", "message_id", messageID)
 			processedSeqNums = append(processedSeqNums, seqNum)
 			msgs = append(msgs, &types.Message{
-				ID:        messageID,
-				Process:   types.ProcessParseError,
-				Direction: types.DirectionInbound,
-				Subject:   emailSubject,
+				ID:         messageID,
+				Process:    types.ProcessParseError,
+				Direction:  types.DirectionInbound,
+				Subject:    emailSubject,
 				XMLPayload: "(empty IMAP message body)",
-				CreatedAt: time.Now().UTC(),
+				CreatedAt:  time.Now().UTC(),
 			})
 			continue
 		}
@@ -376,153 +375,8 @@ func (t *MailTransport) Poll(ctx context.Context) ([]*types.Message, error) {
 			continue
 		}
 
-		var edaMsg *types.Message
-
-		if edaxml.IsCRMsg(xmlBody) {
-			record, parseErr := edaxml.ParseCRMsg(xmlBody)
-			if parseErr != nil {
-				t.log.Warn("failed to parse CR_MSG from email — storing as parse error",
-					"message_id", messageID,
-					"error", parseErr,
-				)
-				processedSeqNums = append(processedSeqNums, seqNum)
-				msgs = append(msgs, &types.Message{
-					ID:         messageID,
-					Process:    types.ProcessParseError,
-					Direction:  types.DirectionInbound,
-					Subject:    emailSubject,
-					EmailBody:  emailBody,
-					XMLPayload: xmlBody,
-					CreatedAt:  time.Now().UTC(),
-				})
-				continue
-			}
-			edaMsg = &types.Message{
-				Process:        types.ProcessCRMsg,
-				Direction:      types.DirectionInbound,
-				From:           record.From,
-				To:             record.To,
-				GemeinschaftID: record.GemeinschaftID,
-				Subject:        emailSubject,
-				EmailBody:      emailBody,
-				XMLPayload:     xmlBody,
-				CreatedAt:      time.Now().UTC(),
-			}
-		} else if edaxml.IsCPNotification(xmlBody) {
-			// CPNotification = edanet transport-level delivery confirmation.
-			// Pass through as-is without attempting to parse as Anforderung.
-			notif := edaxml.ParseCPNotification(xmlBody)
-			edaMsg = &types.Message{
-				Process:    "ANTWORT_PT",
-				Direction:  types.DirectionInbound,
-				From:       notif.From,
-				To:         notif.To,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-		} else if edaxml.IsCMNotification(xmlBody) {
-			// CMNotification = Netzbetreiber consent response (ZUSTIMMUNG_ECON / ABLEHNUNG_ECON).
-			edaMsg = &types.Message{
-				Process:    "CMNotification",
-				Direction:  types.DirectionInbound,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-			if r, err := edaxml.ParseCMNotification(xmlBody); err == nil {
-				edaMsg.From = r.From
-				edaMsg.To = r.To
-			}
-		} else if edaxml.IsECMPList(xmlBody) {
-			// ECMPList = Zählpunktliste response from Netzbetreiber.
-			edaMsg = &types.Message{
-				Process:    "ECMPList",
-				Direction:  types.DirectionInbound,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-			if r, err := edaxml.ParseECMPList(xmlBody); err == nil {
-				edaMsg.From = r.From
-				edaMsg.To = r.To
-			}
-		} else if edaxml.IsEDASendError(xmlBody) {
-			// EDASendError = edanet gateway XML validation rejection.
-			edaMsg = &types.Message{
-				Process:    "EDASendError",
-				Direction:  types.DirectionInbound,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-		} else if edaxml.IsCPDocument(xmlBody) {
-			// CPDocument = CPDocument confirmation from edanet.
-			edaMsg = &types.Message{
-				Process:    "CPDocument",
-				Direction:  types.DirectionInbound,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-			if r, err := edaxml.ParseCPDocument(xmlBody); err == nil {
-				edaMsg.From = r.From
-				edaMsg.To = r.To
-			}
-		} else if edaxml.IsCMRevoke(xmlBody) {
-			// CMRevoke = Netzbetreiber notifies us of consent revocation.
-			// CM_REV_CUS (AUFHEBUNG_CCMS): customer revoked voluntarily.
-			// CM_REV_IMP (AUFHEBUNG_CCMS_IMP / AUFHEBUNG_CCMI): Netzbetreiber revokes on
-			// its own initiative (impossibility, or a Zählpunkt-Lieferantenwechsel
-			// resetting third-party consents).
-			process := "CM_REV_CUS"
-			edaMsg = &types.Message{
-				Process:    process,
-				Direction:  types.DirectionInbound,
-				Subject:    emailSubject,
-				EmailBody:  emailBody,
-				XMLPayload: xmlBody,
-				CreatedAt:  time.Now().UTC(),
-			}
-			if r, err := edaxml.ParseCMRevoke(xmlBody); err == nil {
-				edaMsg.From = r.From
-				edaMsg.To = r.To
-				if r.MessageCode == "AUFHEBUNG_CCMS_IMP" || r.MessageCode == "AUFHEBUNG_CCMI" {
-					edaMsg.Process = "CM_REV_IMP"
-				}
-			}
-		} else {
-			var parseErr error
-			edaMsg, parseErr = edaxml.ParseAnforderung(xmlBody)
-			if parseErr != nil {
-				t.log.Warn("failed to parse EDA XML from email — storing as parse error",
-					"message_id", messageID,
-					"error", parseErr,
-				)
-				processedSeqNums = append(processedSeqNums, seqNum)
-				msgs = append(msgs, &types.Message{
-					ID:         messageID,
-					Process:    types.ProcessParseError,
-					Direction:  types.DirectionInbound,
-					Subject:    emailSubject,
-					EmailBody:  emailBody,
-					XMLPayload: xmlBody,
-					CreatedAt:  time.Now().UTC(),
-				})
-				continue
-			}
-			edaMsg.Subject = emailSubject
-			edaMsg.EmailBody = emailBody
-		}
-
-		edaMsg.ID = messageID
 		processedSeqNums = append(processedSeqNums, seqNum)
-		msgs = append(msgs, edaMsg)
+		msgs = append(msgs, classifyInbound(t.log, messageID, emailSubject, emailBody, xmlBody))
 	}
 
 	if err := fetchCmd.Close(); err != nil {

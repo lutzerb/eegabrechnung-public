@@ -131,9 +131,9 @@ CREATE INDEX audit_log_record_id ON audit_log(record_id);
 
 **Trigger:** E-Mail-Gateway erlaubt max. 2.500 Nachrichten/Monat (ein- + ausgehend). Ab ~40 Mitgliedern mit je 2 Zählpunkten wird diese Grenze erreicht. Danach ist KEP-Betreiber-Anbindung via Ponton X/P Pflicht (lt. EDA GmbH Regelwerk).
 
-**Status: Phase 1 (Verträge) noch nicht gestartet.**
+**Status: Code umgesetzt (Dezember 2026, Http-Adapter-Anbindung, je EEG wählbar) — Phase 1 (Verträge, Lizenz, Zertifikate, SchemaSets) noch offen.** Einrichtung: `docs/11-eda.md`.
 
-Vollständiger Migrationsplan: siehe CLAUDE.md → Abschnitt „Ponton X/P Migration Plan".
+Umsetzung und Einrichtung: siehe CLAUDE.md → „Ponton X/P" und `docs/11-eda.md`.
 
 **Aufwand Code (Phase 3+4):** ~1 Tag. Zeitfresser ist Phase 1 (Vertragsabschluss, Zertifikat-Beantragung, SIA-Einrichtung): ca. 2–4 Wochen.
 

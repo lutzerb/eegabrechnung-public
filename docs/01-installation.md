@@ -202,7 +202,7 @@ docker compose --profile eda run --rm -e EDA_TRANSPORT=FILE eda-worker
 | Modus | Aktivierung | Einsatz |
 |-------|-------------|---------|
 | `MAIL` | `EDA_TRANSPORT=MAIL` (Standard) | Produktion — IMAP-Polling für Eingang, SMTP-Versand für Ausgang |
-| `PONTON` | `EDA_TRANSPORT=PONTON` | Produktion — HTTP-Endpunkt via Ponton XP |
+| `PONTON` | `EDA_TRANSPORT=PONTON` | Alle EEGs über den PONTON X/P Messenger (Http Adapter) — Einrichtung in `docs/11-eda.md`. Zusätzlich je EEG wählbar bei `MAIL` + gesetzter `EDA_PONTON_URL` |
 | `FILE` | `EDA_TRANSPORT=FILE` | Lokales Testen — liest/schreibt XML-Dateien aus konfigurierten Verzeichnissen |
 
 ### FILE-Transport (Lokaltests)

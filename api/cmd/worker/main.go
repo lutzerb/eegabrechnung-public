@@ -51,7 +51,6 @@ func main() {
 
 	// Build transport.
 	var tr types.Transport
-	var pontonTr *transport.PontonTransport
 
 	switch transportMode {
 	case "FILE":
@@ -66,18 +65,10 @@ func main() {
 		log.Info("EDA transport: FILE", "inbox", inboxDir, "outbox", outboxDir)
 
 	case "PONTON":
-		cfg := transport.PontonConfig{
-			OutboundURL: getEnv("EDA_PONTON_URL", "http://ponton-xp:6060/ponton/eda/webservice/outbound"),
-			InboundURL:  getEnv("EDA_PONTON_INBOUND_URL", ""),
-		}
-		pt, err := transport.NewPontonTransport(cfg, log)
-		if err != nil {
-			log.Error("failed to create Ponton transport", "error", err)
-			os.Exit(1)
-		}
-		pontonTr = pt
+		// Everything (all EEGs) goes through the Messenger.
+		pt := mustPontonTransport(log)
 		tr = pt
-		log.Info("EDA transport: PONTON", "url", cfg.OutboundURL)
+		log.Info("EDA transport: PONTON (all EEGs)", "url", pt.BaseURL())
 
 	default: // MAIL — per-EEG transports are created dynamically from DB credentials
 		log.Info("EDA transport: MAIL (per-EEG credentials from DB)")
@@ -86,6 +77,12 @@ func main() {
 
 	// Start the EDA worker.
 	worker := eda.NewWorker(pool, tr, transportMode, encKey, pollInterval, log)
+	if transportMode == "MAIL" && getEnv("EDA_PONTON_URL", "") != "" {
+		// Hybrid: EEGs with eegs.eda_transport = PONTON use the Messenger, the rest stays on e-mail.
+		pt := mustPontonTransport(log)
+		worker.WithPonton(pt)
+		log.Info("EDA transport: MAIL + PONTON per EEG (eegs.eda_transport)", "ponton_url", pt.BaseURL())
+	}
 
 	// Set up HTTP server for Ponton inbound handler (and health check).
 	r := chi.NewRouter()
@@ -156,11 +153,6 @@ func main() {
 		w.Write(resp)
 	})
 
-	if pontonTr != nil {
-		r.Post("/eda/inbound", pontonTr.InboundHandler())
-		log.Info("Ponton inbound HTTP handler registered at /eda/inbound")
-	}
-
 	httpPort := getEnv("PORT", "8081")
 	srv := &http.Server{
 		Addr:    ":" + httpPort,
@@ -227,4 +219,24 @@ func (n *noopTransport) Poll(ctx context.Context) ([]*types.Message, error) {
 func (n *noopTransport) SendAck(_ context.Context, originalMsgID, _, _ string) error {
 	n.log.Debug("noopTransport.SendAck called, transport not configured", "ref", originalMsgID)
 	return nil
+}
+
+// mustPontonTransport builds the PONTON X/P transport from the environment:
+//
+//	EDA_PONTON_URL              Http Adapter root incl. /httpadapter (required)
+//	EDA_PONTON_USER/PASSWORD    Messenger user with the HTTP-Adapter role
+//	EDA_PONTON_SEND_TYPE_HEADERS=true  additionally send X-MessageType/-Version
+func mustPontonTransport(log *slog.Logger) *transport.PontonTransport {
+	cfg := transport.PontonConfig{
+		BaseURL:         getEnv("EDA_PONTON_URL", ""),
+		Username:        getEnv("EDA_PONTON_USER", ""),
+		Password:        getEnv("EDA_PONTON_PASSWORD", ""),
+		SendTypeHeaders: getEnv("EDA_PONTON_SEND_TYPE_HEADERS", "false") == "true",
+	}
+	pt, err := transport.NewPontonTransport(cfg, log)
+	if err != nil {
+		log.Error("failed to create Ponton transport", "error", err)
+		os.Exit(1)
+	}
+	return pt
 }
