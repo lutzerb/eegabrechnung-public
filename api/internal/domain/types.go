@@ -116,7 +116,7 @@ type EEG struct {
 	InvoicePaymentNoticeText string `json:"invoice_payment_notice_text"`
 	// Free-form template for the Rechnung/Gutschrift dispatch email's subject/body.
 	// Empty (default) = fall back to the hardcoded text in invoice/email.go.
-	// Supports {{name}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/
+	// Supports {{name}} (with title)/{{titel}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/
 	// {{dokumenttyp}}/{{rechnungsnummer}}/{{zeitraum}}/{{zeitraum_von}}/{{zeitraum_bis}}/
 	// {{betrag}}/{{bezug_kwh}}/{{einspeisung_kwh}}/{{bezug_zeile}}/{{einspeisung_zeile}}/
 	// {{gesamtbetrag_zeile}}/{{zahlungshinweis}}/{{portal_link}}.
@@ -444,6 +444,13 @@ func ZaehlpunktLabel(zaehlpunkt, anlagenname string) string {
 // SepaMandateQuelleManuell marks a mandate date entered by an admin (paper mandate,
 // taken over from a previous system) instead of an online confirmation.
 const SepaMandateQuelleManuell = "manuell"
+
+// FullName returns the member's name as printed on documents and used in e-mail salutations:
+// Titel (e.g. "Dr.", "Dipl.-Ing. Mag."), Name1 and Name2, separated by single spaces.
+// Banking data (AccountHolderName, pain.001/008) stays without the title.
+func (m *Member) FullName() string {
+	return strings.Join(strings.Fields(m.Titel+" "+m.Name1+" "+m.Name2), " ")
+}
 
 // AccountHolderName returns the name of the IBAN's account holder for SEPA purposes
 // (debtor in pain.008, creditor in pain.001, debtor on the mandate PDF):

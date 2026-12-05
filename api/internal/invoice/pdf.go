@@ -684,7 +684,7 @@ func GenerateCreditNotePDF(inv *domain.Invoice, eeg *domain.EEG, member *domain.
 	pdf.CellFormat(0, 7, "Gutschrift an", "", 1, "L", false, 0, "")
 	pdf.SetFont("DejaVu", "", 10)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, 6, fullName, "", 1, "L", false, 0, "")
 	if member.Strasse != "" {
 		pdf.CellFormat(0, 6, member.Strasse, "", 1, "L", false, 0, "")
@@ -946,7 +946,7 @@ func GeneratePDF(inv *domain.Invoice, eeg *domain.EEG, member *domain.Member, va
 	pdf.CellFormat(0, 7, "Rechnungsempfänger", "", 1, "L", false, 0, "")
 	pdf.SetFont("DejaVu", "", 10)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, 6, fullName, "", 1, "L", false, 0, "")
 
 	if member.Strasse != "" {
@@ -1457,7 +1457,7 @@ func GenerateStornorechnung(inv *domain.Invoice, eeg *domain.EEG, member *domain
 		pdf.CellFormat(0, 7, "Storno Rechnung an", "", 1, "L", false, 0, "")
 	}
 	pdf.SetFont("DejaVu", "", 10)
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, 6, fullName, "", 1, "L", false, 0, "")
 	if member.Strasse != "" {
 		pdf.CellFormat(0, 6, member.Strasse, "", 1, "L", false, 0, "")

@@ -23,9 +23,10 @@ interface Member {
 }
 
 const PLACEHOLDERS = [
+  { key: "{{titel}}",             label: "Titel" },
   { key: "{{vorname}}",           label: "Vorname" },
   { key: "{{nachname}}",          label: "Nachname" },
-  { key: "{{name}}",              label: "Vollst. Name" },
+  { key: "{{name}}",              label: "Vollst. Name (mit Titel)" },
   { key: "{{mitglieds_nr}}",      label: "Mitgl.-Nr." },
   { key: "{{eeg_name}}",          label: "EEG-Name" },
   { key: "{{email}}",             label: "E-Mail" },
@@ -35,9 +36,10 @@ const PLACEHOLDERS = [
 ];
 
 const PLACEHOLDER_EXAMPLES: Record<string, string> = {
+  "{{titel}}":             "Dr.",
   "{{vorname}}":           "Maria",
   "{{nachname}}":          "Mustermann",
-  "{{name}}":              "Maria Mustermann",
+  "{{name}}":              "Dr. Maria Mustermann",
   "{{mitglieds_nr}}":      "0042",
   "{{eeg_name}}":          "Sonnenstrom Mustertal",
   "{{email}}":             "maria@beispiel.at",

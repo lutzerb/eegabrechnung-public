@@ -84,6 +84,7 @@ Wird die UID-Nummer eines Mitglieds nachträglich eingetragen oder entfernt, än
 | Feld | Zweck |
 |------|-------|
 | UID-Nummer | Reverse Charge auf Gutschriften (§ 19 UStG), erscheint auf Rechnung |
+| Titel | Akademischer Titel vor dem Namen (z. B. „Dr.“, „Dipl.-Ing. Mag.“). Steht in der Anschrift von Rechnung, Gutschrift und Storno, auf dem SEPA-Mandat, in der Anrede der Mails und im Platzhalter `{{name}}`; einzeln als `{{titel}}`. Nicht in SEPA-Dateien (Kontoinhaber) und Buchhaltungsexporten |
 | Beitrittsdatum | Beginn der Mitgliedschaft — wird bei Abrechnungsperioden berücksichtigt |
 | Austrittsdatum | Ende der Mitgliedschaft |
 | Status (`ACTIVE` / `INACTIVE`) | INACTIVE-Mitglieder werden bei Abrechnungsläufen übersprungen |

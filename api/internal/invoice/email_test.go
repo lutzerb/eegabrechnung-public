@@ -69,3 +69,23 @@ func TestPaymentNoticeMatchesGesamtbetragReverseCharge(t *testing.T) {
 		t.Fatalf("gesamtbetrag line: %s", got)
 	}
 }
+
+// Titel: {{name}} und die Standard-Anrede enthalten ihn, {{titel}} einzeln.
+func TestRenderInvoiceEmailTitel(t *testing.T) {
+	inv, eeg, member := testEmailFixtures()
+	member.Titel = "Dipl.-Ing."
+	_, plain := RenderInvoiceEmail(inv, eeg, member, "", "")
+	if !strings.Contains(plain, "Sehr geehrte/r Dipl.-Ing. Max Muster,") {
+		t.Fatalf("Standard-Anrede ohne Titel:\n%s", plain)
+	}
+	eeg.InvoiceEmailBody = "Hallo {{name}} – {{titel}}|{{vorname}}|{{nachname}}"
+	_, body := RenderInvoiceEmail(inv, eeg, member, "", "")
+	if !strings.HasPrefix(body, "Hallo Dipl.-Ing. Max Muster – Dipl.-Ing.|Max|Muster") {
+		t.Fatalf("Platzhalter falsch:\n%s", body)
+	}
+	member.Titel = ""
+	_, body = RenderInvoiceEmail(inv, eeg, member, "", "")
+	if !strings.HasPrefix(body, "Hallo Max Muster – |Max|Muster") {
+		t.Fatalf("ohne Titel:\n%s", body)
+	}
+}

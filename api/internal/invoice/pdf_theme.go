@@ -1632,7 +1632,7 @@ func GeneratePDFThemed(inv *domain.Invoice, eeg *domain.EEG, member *domain.Memb
 
 	// ── Recipient block ──────────────────────────────────────────────────────
 	pdf.SetFont("Theme", "", theme.size(0))
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, theme.h(6), fullName, "", 1, "L", false, 0, "")
 	if member.Strasse != "" {
 		pdf.CellFormat(0, theme.h(6), member.Strasse, "", 1, "L", false, 0, "")
@@ -2181,7 +2181,7 @@ func GenerateCreditNotePDFThemed(inv *domain.Invoice, eeg *domain.EEG, member *d
 
 	// ── Recipient block ──────────────────────────────────────────────────────
 	pdf.SetFont("Theme", "", theme.size(0))
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, theme.h(6), fullName, "", 1, "L", false, 0, "")
 	if member.Strasse != "" {
 		pdf.CellFormat(0, theme.h(6), member.Strasse, "", 1, "L", false, 0, "")
@@ -2473,7 +2473,7 @@ func GenerateStornorechnungThemed(inv *domain.Invoice, eeg *domain.EEG, member *
 		pdf.CellFormat(0, theme.h(7), "Storno Rechnung an", "", 1, "L", false, 0, "")
 	}
 	pdf.SetFont("Theme", "", theme.size(0))
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	pdf.CellFormat(0, theme.h(6), fullName, "", 1, "L", false, 0, "")
 	if member.Strasse != "" {
 		pdf.CellFormat(0, theme.h(6), member.Strasse, "", 1, "L", false, 0, "")

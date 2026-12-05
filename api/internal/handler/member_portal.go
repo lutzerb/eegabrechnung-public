@@ -1410,7 +1410,7 @@ func (h *MemberPortalHandler) sendMandateChangedEmail(eegID uuid.UUID, member *d
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}
@@ -1482,7 +1482,7 @@ func (h *MemberPortalHandler) sendEmailChangeVerificationLink(eegID uuid.UUID, n
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}
@@ -1527,7 +1527,7 @@ func (h *MemberPortalHandler) sendEmailChangedNotifications(eegID uuid.UUID, mem
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}
