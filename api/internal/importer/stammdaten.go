@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
@@ -13,6 +14,7 @@ import (
 // Automatically detects the format:
 //   - Internal format (eegabrechnung export): two sheets "Mitglieder" + "Zählpunkte"
 //   - EDA portal format: single sheet "EEG Stammdaten", header rows 0–8 skipped, data from row 9
+//   - eegfaktura export: sheet "Mitglieder" with one row per Zählpunkt (see stammdaten_eegfaktura.go)
 func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 	f, err := excelize.OpenFile(path, xlsxOptions)
 	if err != nil {
@@ -21,6 +23,13 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 	defer f.Close()
 
 	if idx, _ := f.GetSheetIndex("Mitglieder"); idx != -1 {
+		rows, err := f.GetRows("Mitglieder")
+		if err != nil {
+			return nil, fmt.Errorf("sheet 'Mitglieder': %w", err)
+		}
+		if len(rows) > 0 && isEegfakturaHeader(rows[0]) {
+			return parseEegfakturaRows(rows, time.Now().In(vienna)), nil
+		}
 		return parseInternalTwoSheetFormat(f)
 	}
 
@@ -37,7 +46,7 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 //
 //	Mitglieds-Nr(0) Name1(1) Name2(2) E-Mail(3) IBAN(4) Geschäftsrolle(5)
 //	Straße(6) PLZ(7) Ort(8) UID-Nr(9) Status(10)
-//	Titel(11) Telefon(12) Kontoinhaber(13) Bankname(14) SEPA-Mandat vom(15)  [optional, may be absent in older files]
+//	Titel(11) Telefon(12) Kontoinhaber(13) Bankname(14) SEPA-Mandat vom(15) Beitrittsdatum(16)  [optional, may be absent in older files]
 //
 // Sheet "Zählpunkte" columns (row 0 = headers, data from row 1):
 //
@@ -60,6 +69,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 	type memberData struct {
 		name1, name2, email, iban, businessRole, strasse, plz, ort string
 		titel, telefon, kontoinhaber, bankname, sepaMandatDatum    string
+		beitrittsDatum                                             string
 	}
 	members := make(map[string]memberData, len(memberRows))
 	for i := 1; i < len(memberRows); i++ {
@@ -83,6 +93,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			kontoinhaber:    get(row, 13),
 			bankname:        get(row, 14),
 			sepaMandatDatum: get(row, 15),
+			beitrittsDatum:  get(row, 16),
 		}
 	}
 
@@ -137,6 +148,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			Kontoinhaber:        m.kontoinhaber,
 			Bankname:            m.bankname,
 			SepaMandatDatum:     m.sepaMandatDatum,
+			BeitrittsDatum:      m.beitrittsDatum,
 		})
 	}
 	return result, nil

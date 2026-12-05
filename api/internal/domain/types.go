@@ -858,6 +858,8 @@ type StammdatenRow struct {
 	Kontoinhaber   string
 	Bankname       string
 	SepaMandatDatum string // Datum des Papier-/Altsystem-Mandats; nur übernommen, wenn noch keins existiert
+	BeitrittsDatum  string // Beitritt des Mitglieds; leer = gespeichertes Datum bleibt
+	MPNotiz         string // Zusatz für die Notiz des Zählpunkts (eegfaktura: Zählernummer, Wechselrichter); wird ergänzt, nie ersetzt
 	MPUmspannwerk  string
 	MPAnlagenname  string
 }

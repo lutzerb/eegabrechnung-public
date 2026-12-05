@@ -114,6 +114,21 @@ Die Referenzimplementierung befindet sich in `web/components/energy-charts.tsx` 
 
 Neben Energiedaten kann auch eine Stammdaten-XLSX hochgeladen werden, um Mitglieder und Zählpunkte in einem Schritt anzulegen. Dieses Format entspricht der Exportstruktur des Systems und ist für die initiale Befüllung bei Inbetriebnahme oder Migration gedacht.
 
+Erkannt werden drei Formate: der eigene Export (Blätter „Mitglieder“ und „Zählpunkte“), der Stammdaten-Export
+aus dem EDA-Portal (Blatt „EEG Stammdaten“) und der **Stammdatenexport aus eegfaktura**
+(`<Gemeinschaft>-EEG-Masterdata-<Datum>.xlsx`, Blatt „Mitglieder“ mit einer Zeile je Zählpunkt). Beim
+eegfaktura-Export werden die Spalten über die Köpfe gefunden; übernommen werden Mitglied (Name, Titel, E-Mail,
+Telefon, IBAN, Kontoinhaber, Bank, Mandatsdatum, Beitrittsdatum aus „Mitglied seit“, Anschrift, Geschäftsrolle aus
+„teilnahme als“) und Zählpunkt
+(Energierichtung, Teilnahmefaktor, Beginn = „aktiviert“, sonst „registriert“, Standort, Umspannwerk, Zählpunktname
+als Anlagenname; Zählernummer „ZpNr.“ und „WechselrichterNr.“ werden an die Notiz des Zählpunkts angehängt). Nur Zählpunkte mit ZP-Status `ACTIVE`, die nicht schon deaktiviert sind; Zählpunkte in Anmeldung
+(`INIT`, `PENDING`), abgelehnte (`INVALID`) und inaktive fehlen. Gemeinden bekommen keine Geschäftsrolle aus der
+Datei (BgA oder hoheitlich ist dort nicht ablesbar) und werden als `privat` angelegt – danach anpassen.
+
+Das **Beitrittsdatum** steht im eigenen Format in der optionalen Spalte „Beitrittsdatum“ (17. Spalte des Blatts
+„Mitglieder“, auch in Export und Vorlage). Fehlt es in der Datei, bleibt das gespeicherte Datum erhalten; ebenso das
+Austrittsdatum, das der Import nicht setzt.
+
 <div class="tip">
 Für laufende Änderungen an Mitgliedern und Zählpunkten — etwa Adressänderungen oder Statuswechsel — die Einzelbearbeitung über die Mitgliederverwaltung bevorzugen. Der Stammdaten-Import ist primär für die Massenersterfassung ausgelegt.
 </div>

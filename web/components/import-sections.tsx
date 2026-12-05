@@ -48,7 +48,7 @@ export default function ImportSections({ eegId }: { eegId: string }) {
           </div>
           <div>
             <h3 className="font-semibold text-slate-900">Stammdaten importieren</h3>
-            <p className="text-sm text-slate-500 mt-0.5">Mitglieder und Zählpunkte aus einer XLSX-Datei importieren. Zwei Quellen werden unterstützt:</p>
+            <p className="text-sm text-slate-500 mt-0.5">Mitglieder und Zählpunkte aus einer XLSX-Datei importieren. Das Format wird automatisch erkannt — neben den beiden Quellen unten auch der Stammdatenexport aus eegfaktura (<code>…-EEG-Masterdata-….xlsx</code>, in einem der beiden Felder hochladen).</p>
           </div>
         </div>
 

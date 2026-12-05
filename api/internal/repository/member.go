@@ -35,8 +35,8 @@ func (r *MemberRepository) Upsert(ctx context.Context, m *domain.Member) error {
 	            plz = EXCLUDED.plz,
 	            ort = EXCLUDED.ort,
 	            business_role = EXCLUDED.business_role,
-	            beitritt_datum = EXCLUDED.beitritt_datum,
-	            austritt_datum = EXCLUDED.austritt_datum
+	            beitritt_datum = COALESCE(EXCLUDED.beitritt_datum, members.beitritt_datum),
+	            austritt_datum = COALESCE(EXCLUDED.austritt_datum, members.austritt_datum)
 	      RETURNING id, uid_nummer, use_vat, vat_pct, status, created_at`
 	return r.db.QueryRow(ctx, q,
 		m.EegID, m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN, m.Strasse, m.Plz, m.Ort, m.BusinessRole,

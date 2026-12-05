@@ -240,6 +240,9 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 			if m.BusinessRole == "" {
 				m.BusinessRole = "privat"
 			}
+			if row.BeitrittsDatum != "" {
+				m.BeitrittsDatum = parseRegistriertSeit(row.BeitrittsDatum) // vorab geprüft
+			}
 			if err := h.memberRepo.Upsert(r.Context(), m); err != nil {
 				slog.Error("failed to upsert member", "mitglieds_nr", row.MitgliedsNr, "error", err)
 				jsonError(w, "failed to upsert member: "+err.Error(), http.StatusInternalServerError)
@@ -289,6 +292,11 @@ func (h *ImportHandler) ImportStammdaten(w http.ResponseWriter, r *http.Request)
 			}
 			slog.Error("failed to upsert meter point", "zaehlpunkt", row.Zaehlpunkt, "error", err)
 			jsonError(w, "failed to upsert meter point: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := h.meterPointRepo.AddImportNote(r.Context(), mp.ID, cleanText(row.MPNotiz)); err != nil {
+			slog.Error("failed to add meter point note", "zaehlpunkt", row.Zaehlpunkt, "error", err)
+			jsonError(w, "failed to add meter point note: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if handover != nil {
@@ -584,6 +592,9 @@ func validateStammdatenExtras(row domain.StammdatenRow) string {
 	case utf8.RuneCountInString(cleanText(row.MPAnlagenname)) > maxAnlagennameLen:
 		return fmt.Sprintf("Anlagenname: höchstens %d Zeichen", maxAnlagennameLen)
 	}
+	if row.BeitrittsDatum != "" && parseRegistriertSeit(row.BeitrittsDatum) == nil {
+		return "Beitrittsdatum: Datum nicht lesbar (erwartet JJJJ-MM-TT oder TT.MM.JJJJ)"
+	}
 	if row.SepaMandatDatum != "" {
 		d := parseRegistriertSeit(row.SepaMandatDatum)
 		if d == nil {
@@ -626,16 +637,16 @@ func (h *ImportHandler) StammdatenTemplate(w http.ResponseWriter, r *http.Reques
 	headers1 := []string{
 		"Mitglieds-Nr", "Name1", "Name2", "E-Mail", "IBAN", "Geschäftsrolle",
 		"Straße", "PLZ", "Ort", "UID-Nr", "Status",
-		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom",
+		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom", "Beitrittsdatum",
 	}
 	for i, h := range headers1 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		f.SetCellValue(sheet1, cell, h)
 	}
 	memberExamples := [][]any{
-		{"001", "Max", "Mustermann", "max.mustermann@beispiel.at", "AT12 3456 7890 1234 5678", "privat", "Musterstraße 1/5", "2700", "Wiener Neustadt", "", "ACTIVE", "DI", "+43 660 1234567", "", "Raiffeisenbank", "2025-05-01"},
-		{"002", "Sonnenkraft", "GmbH", "office@sonnenkraft.at", "AT98 7654 3210 9876 5432", "unternehmen", "Industriestraße 3", "2700", "Wiener Neustadt", "ATU12345678", "ACTIVE", "", "", "", "", ""},
-		{"003", "Maria", "Beispiel", "maria.beispiel@gmail.com", "AT56 1234 5678 9012 3456", "privat", "Gartenweg 12", "2721", "Bad Fischau-Brunn", "", "ACTIVE", "", "", "Partner Beispiel", "", ""},
+		{"001", "Max", "Mustermann", "max.mustermann@beispiel.at", "AT12 3456 7890 1234 5678", "privat", "Musterstraße 1/5", "2700", "Wiener Neustadt", "", "ACTIVE", "DI", "+43 660 1234567", "", "Raiffeisenbank", "2025-05-01", "2025-04-15"},
+		{"002", "Sonnenkraft", "GmbH", "office@sonnenkraft.at", "AT98 7654 3210 9876 5432", "unternehmen", "Industriestraße 3", "2700", "Wiener Neustadt", "ATU12345678", "ACTIVE", "", "", "", "", "", ""},
+		{"003", "Maria", "Beispiel", "maria.beispiel@gmail.com", "AT56 1234 5678 9012 3456", "privat", "Gartenweg 12", "2721", "Bad Fischau-Brunn", "", "ACTIVE", "", "", "Partner Beispiel", "", "", ""},
 	}
 	for row, vals := range memberExamples {
 		for col, v := range vals {
