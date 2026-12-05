@@ -161,7 +161,7 @@ func (h *MemberPortalHandler) RequestLink(w http.ResponseWriter, r *http.Request
 		eeg, _ := h.eegRepo.GetByIDInternal(r.Context(), eegID)
 		if eeg != nil && !eeg.IsDemo {
 			portalLink := fmt.Sprintf("%s/portal/%s", eeg.PortalBaseURL, token)
-			go h.sendPortalLinkEmail(eegID, member.Email, member.Name1+" "+member.Name2, portalLink)
+			go h.sendPortalLinkEmail(eegID, member.Email, member.FullName(), portalLink)
 		}
 		w.Write([]byte(`{"ok":true}`))
 		return
@@ -185,7 +185,7 @@ func (h *MemberPortalHandler) RequestLink(w http.ResponseWriter, r *http.Request
 	}
 	if !c.IsDemo {
 		portalLink := fmt.Sprintf("%s/portal/%s", c.PortalBaseURL, token)
-		go h.sendPortalLinkEmail(c.EegID, c.Email, c.Name1+" "+c.Name2, portalLink)
+		go h.sendPortalLinkEmail(c.EegID, c.Email, c.FullName(), portalLink)
 	}
 	w.Write([]byte(`{"ok":true}`))
 }
@@ -1410,7 +1410,7 @@ func (h *MemberPortalHandler) sendMandateChangedEmail(eegID uuid.UUID, member *d
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}
@@ -1482,7 +1482,7 @@ func (h *MemberPortalHandler) sendEmailChangeVerificationLink(eegID uuid.UUID, n
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}
@@ -1527,7 +1527,7 @@ func (h *MemberPortalHandler) sendEmailChangedNotifications(eegID uuid.UUID, mem
 	cfg := invoice.SMTPConfigFromEEG(eeg)
 	sig := h.mailSignature(eeg.ID)
 
-	fullName := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	fullName := member.FullName()
 	if fullName == "" {
 		fullName = "Mitglied"
 	}

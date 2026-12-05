@@ -306,7 +306,7 @@ func (h *MemberPortalHandler) AppLoginEmail(w http.ResponseWriter, r *http.Reque
 		accepted()
 		return
 	}
-	mail := appLoginMail{eeg: eeg, to: c.Email, name: strings.TrimSpace(c.Name1 + " " + c.Name2), link: link, tokenHash: tokenHash}
+	mail := appLoginMail{eeg: eeg, to: c.Email, name: c.FullName(), link: link, tokenHash: tokenHash}
 	select {
 	case h.appLoginMails <- mail:
 	default:

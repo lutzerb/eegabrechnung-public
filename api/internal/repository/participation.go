@@ -138,26 +138,80 @@ func (r *ParticipationRepository) Delete(ctx context.Context, eegID, id uuid.UUI
 	return nil
 }
 
-// UpsertFactor sets the open-ended participation factor for a meter point in an EEG.
-// If an open-ended record (valid_until IS NULL) exists, it is updated in place.
-// Otherwise a new record is inserted. Callers decide the semantics of shareType/validFrom:
-//   - EC_PRTFACT_CHG confirmation (worker.go): shareType="GC", validFrom=time.Now() — a
-//     newly-submitted change becoming effective now.
-//   - EC_PODLIST reconciliation: shareType = the NB's reported ECType, validFrom = the NB's
-//     own DateFrom/DateActivate — catching up to a state that has already existed since that
-//     (possibly past) date.
+// UpsertFactor sets the open-ended participation factor for a meter point in an EEG,
+// keeping the history:
+//   - no open record: a new one is inserted
+//   - same factor and share type, already valid at validFrom: nothing changes
+//   - different values from a later day: the open record ends the day before, a new one starts
+//   - validFrom not after the open record's start: correction, the open record is updated
+//
+// Earlier records reaching into the new period are shortened. validFrom counts as a Vienna
+// calendar day. Callers decide shareType/validFrom:
+//   - EC_PRTFACT_CHG confirmation (worker.go): the date requested in the process
+//   - EC_PODLIST reconciliation: the NB's own DateFrom/DateActivate
 func (r *ParticipationRepository) UpsertFactor(ctx context.Context, eegID, meterPointID uuid.UUID, factor float64, shareType string, validFrom time.Time, notes string) error {
-	q := `
-		WITH upd AS (
+	loc, err := time.LoadLocation("Europe/Vienna")
+	if err != nil {
+		loc = time.UTC
+	}
+	day := validFrom.In(loc).Format("2006-01-02")
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var openID uuid.UUID
+	var openFrom string
+	var same bool
+	err = tx.QueryRow(ctx, `
+		SELECT id, to_char(valid_from, 'YYYY-MM-DD'), participation_factor = $3::numeric AND share_type = $4
+		FROM eeg_meter_participations
+		WHERE eeg_id = $1 AND meter_point_id = $2 AND valid_until IS NULL
+		ORDER BY valid_from DESC LIMIT 1
+		FOR UPDATE`, eegID, meterPointID, factor, shareType).Scan(&openID, &openFrom, &same)
+	hasOpen := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("lookup open record: %w", err)
+	}
+	if hasOpen && same && openFrom <= day {
+		return nil
+	}
+
+	// End every earlier record that reaches into the new period (including the open one).
+	if _, err := tx.Exec(ctx, `
+		UPDATE eeg_meter_participations
+		SET valid_until = $3::date - 1
+		WHERE eeg_id = $1 AND meter_point_id = $2 AND valid_from < $3::date
+		  AND (valid_until IS NULL OR valid_until >= $3::date)`, eegID, meterPointID, day); err != nil {
+		return fmt.Errorf("end earlier records: %w", err)
+	}
+
+	if hasOpen && openFrom >= day {
+		_, err = tx.Exec(ctx, `
 			UPDATE eeg_meter_participations
-			SET participation_factor = $3, share_type = $4, valid_from = $5, notes = $6
-			WHERE eeg_id = $1 AND meter_point_id = $2 AND valid_until IS NULL
-			RETURNING id
-		)
-		INSERT INTO eeg_meter_participations (eeg_id, meter_point_id, participation_factor, share_type, valid_from, valid_until, notes)
-		SELECT $1, $2, $3, $4, $5, NULL, $6
-		WHERE NOT EXISTS (SELECT 1 FROM upd)`
-	_, err := r.db.Exec(ctx, q, eegID, meterPointID, factor, shareType, validFrom, notes)
+			SET participation_factor = $2, share_type = $3, valid_from = $4::date, notes = $5
+			WHERE id = $1`, openID, factor, shareType, day, notes)
+	} else {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO eeg_meter_participations (eeg_id, meter_point_id, participation_factor, share_type, valid_from, notes)
+			VALUES ($1, $2, $3, $4, $5::date, $6)`, eegID, meterPointID, factor, shareType, day, notes)
+	}
+	if err != nil {
+		return fmt.Errorf("write record: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// InsertImportedFactor records a factor taken over by the Stammdaten import, only when the
+// meter point has no participation record in this EEG yet (never overwrites).
+func (r *ParticipationRepository) InsertImportedFactor(ctx context.Context, eegID, meterPointID uuid.UUID, factor float64, shareType string, validFrom time.Time) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO eeg_meter_participations (eeg_id, meter_point_id, participation_factor, share_type, valid_from, notes)
+		SELECT $1, $2, $3, $4, $5::date, 'Stammdaten-Import (eegfaktura)'
+		WHERE NOT EXISTS (SELECT 1 FROM eeg_meter_participations WHERE eeg_id = $1 AND meter_point_id = $2)`,
+		eegID, meterPointID, factor, shareType, validFrom.Format("2006-01-02"))
 	return err
 }
 

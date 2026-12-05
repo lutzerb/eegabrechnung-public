@@ -33,7 +33,7 @@ func writeStammdatenWithMember(t *testing.T, memberData, zpRow []any) string {
 func TestParseStammdaten_ExtraColumns(t *testing.T) {
 	path := writeStammdatenWithMember(t,
 		[]any{"1", "Max", "Muster", "m@example.at", "", "privat", "Hauptstr. 1", "2700", "Wiener Neustadt", "", "ACTIVE",
-			"DI (FH)", "+43 660 1", "Muster GmbH", "Raiffeisen", "2025-05-01"},
+			"DI (FH)", "+43 660 1", "Muster GmbH", "Raiffeisen", "2025-05-01", "2024-03-01"},
 		[]any{"1", "AT0081000000000000000000000000001", "CONSUMPTION", "DYNAMIC", 100, "ACTIVATED", "2025-01-01",
 			"", "", "", "Umspannwerk Nord", "PV Dach Süd"},
 	)
@@ -43,7 +43,7 @@ func TestParseStammdaten_ExtraColumns(t *testing.T) {
 	}
 	r := rows[0]
 	if r.Titel != "DI (FH)" || r.Telefon != "+43 660 1" || r.Kontoinhaber != "Muster GmbH" ||
-		r.Bankname != "Raiffeisen" || r.SepaMandatDatum != "2025-05-01" {
+		r.Bankname != "Raiffeisen" || r.SepaMandatDatum != "2025-05-01" || r.BeitrittsDatum != "2024-03-01" {
 		t.Errorf("member extras wrong: %+v", r)
 	}
 	if r.MPUmspannwerk != "Umspannwerk Nord" || r.MPAnlagenname != "PV Dach Süd" {
@@ -61,7 +61,7 @@ func TestParseStammdaten_ExtraColumnsAbsent(t *testing.T) {
 		t.Fatalf("rows=%d err=%v", len(rows), err)
 	}
 	r := rows[0]
-	if r.Titel != "" || r.Telefon != "" || r.Kontoinhaber != "" || r.Bankname != "" || r.SepaMandatDatum != "" ||
+	if r.Titel != "" || r.Telefon != "" || r.Kontoinhaber != "" || r.Bankname != "" || r.SepaMandatDatum != "" || r.BeitrittsDatum != "" ||
 		r.MPUmspannwerk != "" || r.MPAnlagenname != "" {
 		t.Errorf("legacy file must yield empty extras: %+v", r)
 	}

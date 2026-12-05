@@ -48,6 +48,7 @@ Ein Schlüssel gehört zu einer Organisation und ist optional auf genau eine Gem
 * Zählpunkte hängen am Mitglied: `zaehlpunkt`, `energierichtung` (`CONSUMPTION`/`GENERATION`), `registriert_seit`, optional `abgemeldet_am`. Wechselt ein Zählpunkt das Mitglied (Mieterwechsel), wird der alte Zählpunkt abgemeldet und für das neue Mitglied neu angelegt; die Historie bleibt erhalten.
 * Tarifpläne: zeitlich gestaffelte Preise (Jahr/Monat/Tag/15 Minuten). Zeitgrenzen werden auf Wiener Kalendertage ausgerichtet; Überlappungen werden abgelehnt. Der Standardtarif trägt keine Gebühren-Overrides. Mitglieder können einem Plan zugewiesen werden (`tarifplan_external_id`); ein Individualtarif geht vor. Preise gelten je Mitglied (getrennt nach Bezug und Einspeisung) und für alle Zählpunkte des Mitglieds gleich; ein Individualtarif hat Gültigkeitszeiträume (Start-/Enddatum je Preisabschnitt).
 * Mitglieder, die der Partner nicht mehr führt, werden nicht gelöscht, solange offene Rechnungen existieren (`409`).
+* Teilnahmefaktoren (Mehrfachteilnahme) lesen: `GET /eegs/{eegId}/participations` (Scope `master:read`), optional `zaehlpunkt` und `stichtag`. Je Zählpunkt der Faktor an dieser Gemeinschaft mit `gueltig_ab`/`gueltig_bis`; für Zeiträume der Registrierung ohne erfassten Eintrag `100` mit `quelle: standard` (Annahme; nie angemeldete Zählpunkte fehlen). Beim Bezug enthalten die Messwerte den vollen Messwert, der gewichtete Verbrauch ist Faktor × Messwert.
 
 ## 5. Messwerte
 

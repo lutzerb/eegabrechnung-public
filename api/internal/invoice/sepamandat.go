@@ -80,7 +80,7 @@ func GenerateSepaMandatPDF(eeg *domain.EEG, member *domain.Member) ([]byte, erro
 	pdf.SetFont("DejaVu", "", 10)
 	pdf.Ln(1)
 
-	name := strings.TrimSpace(member.Name1 + " " + member.Name2)
+	name := member.FullName()
 	if strings.TrimSpace(member.Kontoinhaber) != "" {
 		// Abweichender Kontoinhaber: er ist der Zahlungspflichtige, das Mitglied wird zusätzlich genannt.
 		row("Kontoinhaber:", member.AccountHolderName())

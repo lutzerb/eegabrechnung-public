@@ -708,3 +708,22 @@ func (r *MeterPointRepository) GetEDAStatusByMeterPoints(ctx context.Context, mp
 	}
 	return result, rows.Err()
 }
+
+// AddImportNote ergänzt die Notiz eines Zählpunkts um einen Text aus dem Stammdaten-Import
+// (z. B. Zählernummer aus eegfaktura). Eine vorhandene Notiz bleibt erhalten; steht der Text
+// schon darin, ändert sich nichts – ein erneuter Import verdoppelt ihn also nicht.
+func (r *MeterPointRepository) AddImportNote(ctx context.Context, id uuid.UUID, note string) error {
+	if note == "" {
+		return nil
+	}
+	_, err := r.db.Exec(ctx,
+		`UPDATE meter_points SET notes = CASE
+		   WHEN notes = '' THEN $2
+		   WHEN strpos(notes, $2) > 0 THEN notes
+		   ELSE notes || E'\n' || $2 END
+		 WHERE id = $1`, id, note)
+	if err != nil {
+		return fmt.Errorf("add import note: %w", err)
+	}
+	return nil
+}

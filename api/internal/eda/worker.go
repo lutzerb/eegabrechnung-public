@@ -561,7 +561,7 @@ func (w *Worker) processInboundMessages(ctx context.Context, msgs []*types.Messa
 						"error", err,
 					)
 				} else if notifProc.MeterPointID != nil && notifProc.ParticipationFactor != nil {
-					if err := w.participationRepo.UpsertFactor(ctx, notifProc.EegID, *notifProc.MeterPointID, *notifProc.ParticipationFactor, shareTypeOrDefault(notifProc.ShareType), time.Now(), ""); err != nil {
+					if err := w.participationRepo.UpsertFactor(ctx, notifProc.EegID, *notifProc.MeterPointID, *notifProc.ParticipationFactor, shareTypeOrDefault(notifProc.ShareType), factorValidFrom(notifProc.ValidFrom, time.Now()), ""); err != nil {
 						w.log.Warn("ANTWORT_CPF: failed to apply confirmed participation factor",
 							"process_id", notifProc.ID,
 							"meter_point_id", *notifProc.MeterPointID,
@@ -2492,10 +2492,7 @@ func (w *Worker) sendSmartmeterInfoEmail(ctx context.Context, proc *domain.EDAPr
 		return
 	}
 
-	memberName := member.Name1
-	if member.Name2 != "" {
-		memberName = member.Name2 + " " + member.Name1
-	}
+	memberName := member.FullName()
 
 	portalSection := ""
 	if portalApprovalURL != "" {
@@ -2636,6 +2633,15 @@ func (w *Worker) sendAnmeldungConfirmationEmail(ctx context.Context, meterPointI
 // shareTypeOrDefault returns the ShareType recorded on the EDA process (what was
 // actually sent as ECType); processes created before ShareType was derived from the
 // Gemeinschaftstyp may have it empty.
+// factorValidFrom is the day a confirmed Teilnahmefaktor takes effect: the date requested
+// in the process, or now for processes without one.
+func factorValidFrom(requested *time.Time, now time.Time) time.Time {
+	if requested != nil && !requested.IsZero() {
+		return *requested
+	}
+	return now
+}
+
 func shareTypeOrDefault(s string) string {
 	if s == "" {
 		return "GC"

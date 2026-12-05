@@ -228,7 +228,11 @@ Das Schema 01.20 der ECMPList verlangt ein zusätzliches Feld `DataType`; dessen
 
 Fachlich wichtig: Die Abmeldung erfolgt ausschließlich über den Zustimmungswiderruf `CM_REV_SP` beziehungsweise den Mitglieder-Austritt, der daraus automatisch Widerrufe für alle aktiven Zählpunkte erzeugt. Eine gespeicherte `ConsentId` (aus der Anmeldebestätigung) ist dafür Voraussetzung.
 
-Hinweis: Als zusätzlicher Übertragungsweg ist PONTON X/P (AS4) je EEG wählbar (Compose-Profil `ponton`, Anleitung in `docs/11-eda.md`). Er ist gegen den dokumentierten Http Adapter getestet, aber noch nicht gegen eine aktivierte EDA-Instanz im Echtbetrieb erprobt.
+### PONTON X/P als zusätzlicher Übertragungsweg
+
+Neben E-Mail kann je EEG PONTON X/P (AS4) gewählt werden. Der Messenger läuft samt eigener Datenbank über das Compose-Profil `ponton` und empfängt wahlweise selbst oder über den separaten Listener (Profil `ponton-listener`). Die Einrichtung beschreibt [docs/11-eda.md](docs/11-eda.md).
+
+Stand: Das Compose-Setup startet, Verwaltungsoberfläche und Empfangsport sind erreichbar. Unsere Anbindung ist gegen eine Nachbildung des dokumentierten Http Adapters getestet. Ein Nachrichtenaustausch über einen lizenzierten Messenger mit der EDA ist **noch nicht erprobt**; dafür braucht es Lizenz, Zertifikate und die Freischaltung durch die EDA.
 
 ## Architektur in Kurzform
 
@@ -378,6 +382,8 @@ Bei größeren Updates lohnt sich ein kurzer Blick in die Commit-History (`git l
 | Profil | Zweck |
 |---|---|
 | `eda` | produktiver EDA-Worker |
+| `ponton` | PONTON X/P Messenger mit eigener Datenbank |
+| `ponton-listener` | separater PONTON-Listener (optional, zusätzlich zu `ponton`) |
 | `caddy` | Reverse Proxy mit TLS |
 | `cloudflare` | Cloudflare Tunnel (kein offener Port nötig) |
 | `test` | Integrations-Teststack mit Mailpit und FILE-Worker |

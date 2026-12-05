@@ -96,10 +96,10 @@ type EEG struct {
 	// Kundenkonto field on members — NOT a cross-EEG or org-wide sequence. An
 	// org with several EEGs that wants "virtually continuous" numbers across
 	// them sets a different start per EEG manually.
-	KundenkontoStart int `json:"kundenkonto_start"`
-	InvoicePreText                 string  `json:"invoice_pre_text"`
-	InvoicePostText                string  `json:"invoice_post_text"`
-	InvoiceFooterText              string  `json:"invoice_footer_text"`
+	KundenkontoStart  int    `json:"kundenkonto_start"`
+	InvoicePreText    string `json:"invoice_pre_text"`
+	InvoicePostText   string `json:"invoice_post_text"`
+	InvoiceFooterText string `json:"invoice_footer_text"`
 	// How InvoiceFooterText is rendered by the "individuell" design (pdf_theme.go):
 	// "inline" (default) draws it once after the content, on whichever page that
 	// lands on — "page" registers it as a real fpdf page footer, repeated at a fixed
@@ -116,7 +116,7 @@ type EEG struct {
 	InvoicePaymentNoticeText string `json:"invoice_payment_notice_text"`
 	// Free-form template for the Rechnung/Gutschrift dispatch email's subject/body.
 	// Empty (default) = fall back to the hardcoded text in invoice/email.go.
-	// Supports {{name}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/
+	// Supports {{name}} (with title)/{{titel}}/{{vorname}}/{{nachname}}/{{mitglieds_nr}}/{{eeg_name}}/
 	// {{dokumenttyp}}/{{rechnungsnummer}}/{{zeitraum}}/{{zeitraum_von}}/{{zeitraum_bis}}/
 	// {{betrag}}/{{bezug_kwh}}/{{einspeisung_kwh}}/{{bezug_zeile}}/{{einspeisung_zeile}}/
 	// {{gesamtbetrag_zeile}}/{{zahlungshinweis}}/{{portal_link}}.
@@ -444,6 +444,13 @@ func ZaehlpunktLabel(zaehlpunkt, anlagenname string) string {
 // SepaMandateQuelleManuell marks a mandate date entered by an admin (paper mandate,
 // taken over from a previous system) instead of an online confirmation.
 const SepaMandateQuelleManuell = "manuell"
+
+// FullName returns the member's name as printed on documents and used in e-mail salutations:
+// Titel (e.g. "Dr.", "Dipl.-Ing. Mag."), Name1 and Name2, separated by single spaces.
+// Banking data (AccountHolderName, pain.001/008) stays without the title.
+func (m *Member) FullName() string {
+	return strings.Join(strings.Fields(m.Titel+" "+m.Name1+" "+m.Name2), " ")
+}
 
 // AccountHolderName returns the name of the IBAN's account holder for SEPA purposes
 // (debtor in pain.008, creditor in pain.001, debtor on the mandate PDF):
@@ -821,13 +828,13 @@ type OnboardingRequest struct {
 	ReferredByMemberID *uuid.UUID `json:"referred_by_member_id,omitempty"`
 	// ReferredByName/Code are display-only (filled by the admin handlers, not stored):
 	// the referring member's name and their code, so the admin sees who recruited the applicant.
-	ReferralCodeEntered string `json:"referral_code_entered,omitempty"` // code the applicant typed (normalized), even if not counted
-	ReferredByName    string     `json:"referred_by_name,omitempty"`
-	ReferredByCode    string     `json:"referred_by_code,omitempty"`
-	ConvertedMemberID *uuid.UUID `json:"converted_member_id,omitempty"`
-	ReminderSentAt     *time.Time `json:"reminder_sent_at,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	ReferralCodeEntered string     `json:"referral_code_entered,omitempty"` // code the applicant typed (normalized), even if not counted
+	ReferredByName      string     `json:"referred_by_name,omitempty"`
+	ReferredByCode      string     `json:"referred_by_code,omitempty"`
+	ConvertedMemberID   *uuid.UUID `json:"converted_member_id,omitempty"`
+	ReminderSentAt      *time.Time `json:"reminder_sent_at,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // StammdatenRow holds parsed data from a single Stammdaten XLSX row.
@@ -853,13 +860,18 @@ type StammdatenRow struct {
 	MPPlz               string
 	MPOrt               string
 	// Optionale Zusatzspalten des internen Formats (leer = unverändert, nie löschend).
-	Titel          string
-	Telefon        string
-	Kontoinhaber   string
-	Bankname       string
+	Titel           string
+	Telefon         string
+	Kontoinhaber    string
+	Bankname        string
 	SepaMandatDatum string // Datum des Papier-/Altsystem-Mandats; nur übernommen, wenn noch keins existiert
-	MPUmspannwerk  string
-	MPAnlagenname  string
+	BeitrittsDatum  string // Beitritt des Mitglieds; leer = gespeichertes Datum bleibt
+	MPNotiz         string // Zusatz für die Notiz des Zählpunkts (eegfaktura: Zählernummer, Wechselrichter); wird ergänzt, nie ersetzt
+	// ParticipationFactor: Teilnahmefaktor in %, der als Mehrfachteilnahme erfasst wird
+	// (nur eegfaktura; 0 oder 100 = kein Eintrag nötig).
+	ParticipationFactor float64
+	MPUmspannwerk       string
+	MPAnlagenname       string
 }
 
 // EnergyRow holds a single parsed row from an energy XLSX.

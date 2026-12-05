@@ -4,15 +4,17 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/xuri/excelize/v2"
 	"github.com/lutzerb/eegabrechnung/internal/domain"
+	"github.com/xuri/excelize/v2"
 )
 
 // ParseStammdaten parses a Stammdaten XLSX file.
 // Automatically detects the format:
 //   - Internal format (eegabrechnung export): two sheets "Mitglieder" + "Zählpunkte"
 //   - EDA portal format: single sheet "EEG Stammdaten", header rows 0–8 skipped, data from row 9
+//   - eegfaktura export: sheet "Mitglieder" with one row per Zählpunkt (see stammdaten_eegfaktura.go)
 func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 	f, err := excelize.OpenFile(path, xlsxOptions)
 	if err != nil {
@@ -21,6 +23,17 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 	defer f.Close()
 
 	if idx, _ := f.GetSheetIndex("Mitglieder"); idx != -1 {
+		rows, err := f.GetRows("Mitglieder")
+		if err != nil {
+			return nil, fmt.Errorf("sheet 'Mitglieder': %w", err)
+		}
+		if len(rows) > 0 && isEegfakturaHeader(rows[0]) {
+			raw, err := f.GetRows("Mitglieder", excelize.Options{RawCellValue: true})
+			if err != nil {
+				return nil, fmt.Errorf("sheet 'Mitglieder': %w", err)
+			}
+			return parseEegfakturaRows(rows, raw, time.Now().In(vienna)), nil
+		}
 		return parseInternalTwoSheetFormat(f)
 	}
 
@@ -37,7 +50,7 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 //
 //	Mitglieds-Nr(0) Name1(1) Name2(2) E-Mail(3) IBAN(4) Geschäftsrolle(5)
 //	Straße(6) PLZ(7) Ort(8) UID-Nr(9) Status(10)
-//	Titel(11) Telefon(12) Kontoinhaber(13) Bankname(14) SEPA-Mandat vom(15)  [optional, may be absent in older files]
+//	Titel(11) Telefon(12) Kontoinhaber(13) Bankname(14) SEPA-Mandat vom(15) Beitrittsdatum(16)  [optional, may be absent in older files]
 //
 // Sheet "Zählpunkte" columns (row 0 = headers, data from row 1):
 //
@@ -46,6 +59,10 @@ func ParseStammdaten(path string) ([]domain.StammdatenRow, error) {
 //	Zählpunkt-Straße(7) Zählpunkt-PLZ(8) Zählpunkt-Ort(9) Umspannwerk(10) Anlagenname(11)  [optional, may be absent in older files]
 func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, error) {
 	memberRows, err := f.GetRows("Mitglieder")
+	if err != nil {
+		return nil, fmt.Errorf("sheet 'Mitglieder': %w", err)
+	}
+	memberRaw, err := f.GetRows("Mitglieder", excelize.Options{RawCellValue: true})
 	if err != nil {
 		return nil, fmt.Errorf("sheet 'Mitglieder': %w", err)
 	}
@@ -60,6 +77,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 	type memberData struct {
 		name1, name2, email, iban, businessRole, strasse, plz, ort string
 		titel, telefon, kontoinhaber, bankname, sepaMandatDatum    string
+		beitrittsDatum                                             string
 	}
 	members := make(map[string]memberData, len(memberRows))
 	for i := 1; i < len(memberRows); i++ {
@@ -82,11 +100,16 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			telefon:         get(row, 12),
 			kontoinhaber:    get(row, 13),
 			bankname:        get(row, 14),
-			sepaMandatDatum: get(row, 15),
+			sepaMandatDatum: dateValue(get(row, 15), cellAt(memberRaw, i, 15)),
+			beitrittsDatum:  dateValue(get(row, 16), cellAt(memberRaw, i, 16)),
 		}
 	}
 
 	zpRows, err := f.GetRows("Zählpunkte")
+	if err != nil {
+		return nil, fmt.Errorf("sheet 'Zählpunkte': %w", err)
+	}
+	zpRaw, err := f.GetRows("Zählpunkte", excelize.Options{RawCellValue: true})
 	if err != nil {
 		return nil, fmt.Errorf("sheet 'Zählpunkte': %w", err)
 	}
@@ -126,7 +149,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			Verteilungsmodell:   get(row, 3),
 			ZugeteilteMenugePct: pct,
 			Zaehlpunktstatus:    zpStatus,
-			RegistriertSeit:     get(row, 6),
+			RegistriertSeit:     dateValue(get(row, 6), cellAt(zpRaw, i, 6)),
 			MPStrasse:           get(row, 7),
 			MPPlz:               get(row, 8),
 			MPOrt:               get(row, 9),
@@ -137,6 +160,7 @@ func parseInternalTwoSheetFormat(f *excelize.File) ([]domain.StammdatenRow, erro
 			Kontoinhaber:        m.kontoinhaber,
 			Bankname:            m.bankname,
 			SepaMandatDatum:     m.sepaMandatDatum,
+			BeitrittsDatum:      m.beitrittsDatum,
 		})
 	}
 	return result, nil
@@ -207,4 +231,29 @@ func parseEDARow(row []string) domain.StammdatenRow {
 		Zaehlpunktstatus:    get(colZaehlpunktstatus),
 		RegistriertSeit:     get(colRegistriertSeit),
 	}
+}
+
+// cellAt returns the trimmed cell of rows or "".
+func cellAt(rows [][]string, row, col int) string {
+	if row < len(rows) && col >= 0 && col < len(rows[row]) {
+		return strings.TrimSpace(rows[row][col])
+	}
+	return ""
+}
+
+// dateValue handles real Excel date cells: their formatted text depends on the cell format
+// (e.g. "01-02-25"), the raw value is the serial day number. Text dates stay as they are.
+func dateValue(formatted, raw string) string {
+	if formatted == "" || isoDate(formatted) != "" {
+		return formatted
+	}
+	serial, err := strconv.ParseFloat(raw, 64)
+	if err != nil || serial < 20000 || serial > 80000 { // 1954 .. 2119
+		return formatted
+	}
+	t, err := excelize.ExcelDateToTime(serial, false)
+	if err != nil {
+		return formatted
+	}
+	return t.Format("2006-01-02")
 }

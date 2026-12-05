@@ -456,7 +456,7 @@ func (h *MemberPortalHandler) notifyAppDevice(eegID, memberID uuid.UUID, deviceL
 	if err != nil || member == nil || strings.TrimSpace(member.Email) == "" {
 		return
 	}
-	subject, body := appDeviceMail(eeg.DisplayNameOrName(), strings.TrimSpace(member.Name1+" "+member.Name2),
+	subject, body := appDeviceMail(eeg.DisplayNameOrName(), member.FullName(),
 		deviceLabel, portalLoginURL(eeg.PortalBaseURL), h.mailSignature(eeg.ID), connected, at)
 	msg := []byte(mailutil.Headers(mailutil.FormatAddress(eeg.DisplayNameOrName(), eeg.SMTPFrom), member.Email, subject) +
 		"MIME-Version: 1.0\r\n" +

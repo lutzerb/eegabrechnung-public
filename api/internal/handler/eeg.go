@@ -1435,7 +1435,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 	headers1 := []string{
 		"Mitglieds-Nr", "Name1", "Name2", "E-Mail", "IBAN", "Geschäftsrolle",
 		"Straße", "PLZ", "Ort", "UID-Nr", "Status",
-		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom",
+		"Titel", "Telefon", "Kontoinhaber", "Bankname", "SEPA-Mandat vom", "Beitrittsdatum",
 	}
 	for i, h := range headers1 {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
@@ -1447,6 +1447,7 @@ func (h *EEGHandler) ExportStammdaten(w http.ResponseWriter, r *http.Request) {
 			m.MitgliedsNr, m.Name1, m.Name2, m.Email, m.IBAN, m.BusinessRole,
 			m.Strasse, m.Plz, m.Ort, m.UidNummer, m.Status,
 			m.Titel, m.Telefon, m.Kontoinhaber, m.Bankname, mandateDateString(m.SepaMandateSignedAt),
+			mandateDateString(m.BeitrittsDatum),
 		}
 		for col, v := range vals {
 			cell, _ := excelize.CoordinatesToCellName(col+1, r)

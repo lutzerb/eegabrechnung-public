@@ -31,7 +31,7 @@ Mit freundlichen Grüßen
 Erstellt von eegabrechnung`;
 
 const PLACEHOLDERS = [
-  "{{name}}", "{{vorname}}", "{{nachname}}", "{{mitglieds_nr}}", "{{eeg_name}}",
+  "{{name}}", "{{titel}}", "{{vorname}}", "{{nachname}}", "{{mitglieds_nr}}", "{{eeg_name}}",
   "{{dokumenttyp}}", "{{rechnungsnummer}}", "{{zeitraum}}", "{{zeitraum_von}}", "{{zeitraum_bis}}",
   "{{betrag}}", "{{bezug_kwh}}", "{{einspeisung_kwh}}", "{{bezug_zeile}}", "{{einspeisung_zeile}}",
   "{{gesamtbetrag_zeile}}", "{{zahlungshinweis}}", "{{portal_link}}", "{{anmerkung}}",

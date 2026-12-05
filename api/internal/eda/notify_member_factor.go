@@ -111,10 +111,7 @@ func (w *Worker) sendFactorChangeFailedMail(ctx context.Context, procs []*domain
 		return false
 	}
 
-	memberName := member.Name1
-	if member.Name2 != "" {
-		memberName = member.Name2 + " " + member.Name1
-	}
+	memberName := member.FullName()
 	eegName := eeg.DisplayNameOrName()
 
 	var zpItems strings.Builder

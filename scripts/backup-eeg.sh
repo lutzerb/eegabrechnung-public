@@ -54,5 +54,8 @@ borg prune \
   "$BORG_REPO" \
   2>&1
 
+# Seit Borg 1.2 gibt erst compact den Platz der entfernten Archive frei
+borg compact "$BORG_REPO" 2>&1
+
 echo "Backup abgeschlossen: $(date)"
 exit "$PONTON_FAILED"

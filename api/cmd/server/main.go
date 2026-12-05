@@ -113,7 +113,7 @@ func main() {
 
 	// Handlers
 	eegHandler := handler.NewEEGHandler(eegRepo, memberRepo, meterPointRepo, participationRepo, extraMeterRepo)
-	importHandler := handler.NewImportHandler(eegRepo, memberRepo, meterPointRepo, readingRepo)
+	importHandler := handler.NewImportHandler(eegRepo, memberRepo, meterPointRepo, readingRepo, repository.NewParticipationRepository(pool))
 	billingSvc.SetOutbox(emailOutboxRepo)
 	billingHandler := handler.NewBillingHandler(billingSvc, invoiceRepo, billingRunRepo, memberRepo, eegRepo, emailLogRepo, referralBonusRepo)
 	memberHandler := handler.NewMemberHandler(memberRepo, meterPointRepo, eegRepo, edaProcessRepo, jobRepo, participationRepo)

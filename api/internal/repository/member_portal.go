@@ -33,6 +33,7 @@ type PortalMemberChoice struct {
 	MemberID      uuid.UUID
 	EegID         uuid.UUID
 	EegName       string
+	Titel         string
 	Name1         string
 	Name2         string
 	Email         string
@@ -46,7 +47,7 @@ type PortalMemberChoice struct {
 // members of unrelated organizations sharing the same email become discoverable
 // across tenant boundaries.
 func (r *MemberPortalRepository) FindMembersByEmail(ctx context.Context, email string, organizationID uuid.UUID) ([]PortalMemberChoice, error) {
-	q := `SELECT m.id, m.eeg_id, COALESCE(NULLIF(e.display_name, ''), e.name), m.name1, m.name2, m.email, e.is_demo, o.portal_base_url
+	q := `SELECT m.id, m.eeg_id, COALESCE(NULLIF(e.display_name, ''), e.name), m.titel, m.name1, m.name2, m.email, e.is_demo, o.portal_base_url
 	      FROM members m
 	      JOIN eegs e ON e.id = m.eeg_id
 	      JOIN organizations o ON o.id = e.organization_id
@@ -60,7 +61,7 @@ func (r *MemberPortalRepository) FindMembersByEmail(ctx context.Context, email s
 	var out []PortalMemberChoice
 	for rows.Next() {
 		var c PortalMemberChoice
-		if err := rows.Scan(&c.MemberID, &c.EegID, &c.EegName, &c.Name1, &c.Name2, &c.Email, &c.IsDemo, &c.PortalBaseURL); err != nil {
+		if err := rows.Scan(&c.MemberID, &c.EegID, &c.EegName, &c.Titel, &c.Name1, &c.Name2, &c.Email, &c.IsDemo, &c.PortalBaseURL); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -281,4 +282,10 @@ func (r *MemberPortalRepository) ConfirmEmailChange(ctx context.Context, v *Emai
 	}
 
 	return oldEmail, tx.Commit(ctx)
+}
+
+// FullName is the choice's name as used in e-mail salutations (see domain.Member.FullName).
+func (c PortalMemberChoice) FullName() string {
+	m := domain.Member{Titel: c.Titel, Name1: c.Name1, Name2: c.Name2}
+	return m.FullName()
 }
