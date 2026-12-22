@@ -214,7 +214,10 @@ func (d *Deps) executeJob(parent context.Context, j *repository.ServiceBillingJo
 		d.emitForEEG(ctx, j.EegID, EventRunFailed, runEventData(j, map[string]any{"error": map[string]any{"code": p.Code, "title": p.Title, "detail": p.Detail}}))
 	}
 	res, err := d.Billing.Svc.RunBilling(ctx, j.EegID, billing.RunOptions{
-		PeriodStart: j.PeriodStart, PeriodEnd: j.PeriodEnd, MemberIDs: j.MemberIDs, BillingType: j.BillingType, Force: j.Force,
+		// Der Zeitraum kommt als TIMESTAMPTZ in UTC aus der Datenbank. Die Belege speichern daraus
+		// das Kalenderdatum (Spalte date), daher auf Wiener Zeit zurueckrechnen: sonst wird aus dem
+		// 01.10. (Wiener Mitternacht = 30.09. 22:00 UTC) der 30.09.
+		PeriodStart: j.PeriodStart.In(viennaLoc()), PeriodEnd: j.PeriodEnd.In(viennaLoc()), MemberIDs: j.MemberIDs, BillingType: j.BillingType, Force: j.Force,
 	})
 	if err != nil {
 		p := d.problemFromRunError(err)
