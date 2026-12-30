@@ -277,6 +277,8 @@ func main() {
 	r.Post("/api/v1/public/portal/sepa-mandate", portalHandler.ChangeSepaMandate)
 	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/email-change", portalHandler.RequestEmailChange)
 	r.Post("/api/v1/public/portal/email-change/confirm/{token}", portalHandler.ConfirmEmailChange)
+	r.With(portalLimiter.Middleware).Get("/api/v1/public/portal/reregistration/{token}", portalHandler.GetReregistration)
+	r.With(portalLimiter.Middleware).Post("/api/v1/public/portal/reregistration/{token}", portalHandler.PostReregistration)
 	r.Get("/api/v1/public/portal/referral", portalHandler.GetReferral)
 	// Open balance since the member's last invoice (Mindestbetrag je Rechnung).
 	r.Get("/api/v1/public/portal/open-balance", portalHandler.GetOpenBalance)

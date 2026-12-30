@@ -274,6 +274,41 @@ func (r *OnboardingRepository) Confirm(ctx context.Context, id uuid.UUID, ip str
 	return nil
 }
 
+// ConfirmEdits are the data fields a member may correct while confirming an admin-created
+// request. Meter points and the e-mail address are deliberately not part of it.
+type ConfirmEdits struct {
+	Name1, Name2, Phone string
+	Strasse, PLZ, Ort   string
+	IBAN, BIC           string
+	MeterPoints         []domain.OnboardingMeterPoint
+	Note                string // appended to admin_notes when non-empty
+}
+
+// ConfirmWithEdits stores the (possibly corrected) data and confirms the request in one
+// statement. It only applies to requests still in 'admin_created' and reports false when the
+// request was already confirmed in the meantime.
+func (r *OnboardingRepository) ConfirmWithEdits(ctx context.Context, id uuid.UUID, ip string, e ConfirmEdits) (bool, error) {
+	meterPointsJSON, err := json.Marshal(e.MeterPoints)
+	if err != nil {
+		return false, fmt.Errorf("marshal meter_points: %w", err)
+	}
+	tag, err := r.db.Exec(ctx, `
+		UPDATE onboarding_requests
+		SET name1 = $1, name2 = $2, phone = $3, strasse = $4, plz = $5, ort = $6, iban = $7, bic = $8,
+		    meter_points = $12,
+		    admin_notes = CASE WHEN $9 = '' THEN admin_notes
+		                       WHEN admin_notes = '' THEN $9
+		                       ELSE admin_notes || E'\n' || $9 END,
+		    status = 'pending', contract_accepted_at = now(), contract_ip = $10, updated_at = now()
+		WHERE id = $11 AND status = 'admin_created'`,
+		e.Name1, e.Name2, e.Phone, e.Strasse, e.PLZ, e.Ort, e.IBAN, e.BIC, e.Note, ip, id, meterPointsJSON,
+	)
+	if err != nil {
+		return false, fmt.Errorf("confirm with edits: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SetActiveByMeterPoint sets onboarding_request status to 'active' for the request
 // whose converted_member_id matches the member_id of the given meter point.
 // Only updates if current status is 'eda_sent' or 'converted' (backward compat).

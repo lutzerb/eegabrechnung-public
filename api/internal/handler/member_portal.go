@@ -810,6 +810,28 @@ type portalMeterPoint struct {
 	// FactorChange is the state of the latest requested Teilnahmefaktor-Änderung;
 	// only filled by GetMeterPoints (member portal), nil when nothing is relevant.
 	FactorChange *portalFactorChange `json:"factor_change,omitempty"`
+	// FactorChangeBlocked is set (GetMeterPoints only) when no Teilnahmefaktor-Änderung can be
+	// requested yet because the Anmeldung of this Zählpunkt is not confirmed; it explains why.
+	FactorChangeBlocked string `json:"factor_change_blocked,omitempty"`
+}
+
+// factorChangeBlockedReason returns why a Teilnahmefaktor-Änderung is not possible for a
+// Zählpunkt whose latest Anmeldung (EC_REQ_ONL) has the given status, or "" if it is.
+// The Netzbetreiber rejects such a change with code 189 ("Zählpunkt ist der Gemeinschafts-ID
+// nicht zugeordnet") as long as the registration is not confirmed. nil = no registration
+// process on record (e.g. registered before the EDA flow existed): not blocked.
+func factorChangeBlockedReason(anmeldungStatus *string) string {
+	if anmeldungStatus == nil {
+		return ""
+	}
+	switch *anmeldungStatus {
+	case "confirmed", "completed":
+		return ""
+	case "rejected", "error":
+		return "Die Anmeldung dieses Zählpunkts wurde vom Netzbetreiber abgelehnt. Eine Änderung des Teilnahmefaktors ist erst nach erfolgreicher Anmeldung möglich. Bitte folgen Sie dem Link in der E-Mail zur Anmeldung oder wenden Sie sich an Ihre Energiegemeinschaft."
+	default:
+		return "Die Anmeldung dieses Zählpunkts ist noch nicht abgeschlossen. Eine Änderung des Teilnahmefaktors ist erst danach möglich."
+	}
 }
 
 // portalFactorChange describes a requested Teilnahmefaktor-Änderung for the member portal.
@@ -906,6 +928,17 @@ func (h *MemberPortalHandler) GetMeterPoints(w http.ResponseWriter, r *http.Requ
 	zps := make([]string, 0, len(result))
 	for _, mp := range result {
 		zps = append(zps, mp.Zaehlpunkt)
+	}
+	ids := make([]uuid.UUID, 0, len(result))
+	for _, mp := range result {
+		ids = append(ids, mp.ID)
+	}
+	if st, err := h.meterPointRepo.GetEDAStatusByMeterPoints(r.Context(), ids); err != nil {
+		slog.Warn("portal: anmeldung status lookup failed", "error", err)
+	} else {
+		for i := range result {
+			result[i].FactorChangeBlocked = factorChangeBlockedReason(st[result[i].ID].AnmeldungStatus)
+		}
 	}
 	if procs, err := h.edaProcRepo.LatestFactorChangesByZaehlpunkt(r.Context(), eegID, zps); err != nil {
 		slog.Warn("portal: factor change status lookup failed", "error", err)
@@ -1046,6 +1079,16 @@ func (h *MemberPortalHandler) ChangeParticipationFactor(w http.ResponseWriter, r
 	}
 	if !belongs {
 		jsonError(w, "Zählpunkt nicht gefunden", http.StatusNotFound)
+		return
+	}
+
+	// A factor change only works for a registered Zählpunkt (otherwise code 189 from the
+	// Netzbetreiber).
+	if st, err := h.meterPointRepo.GetEDAStatusByMeterPoints(r.Context(), []uuid.UUID{matchedMP.ID}); err != nil {
+		jsonError(w, "query error", http.StatusInternalServerError)
+		return
+	} else if reason := factorChangeBlockedReason(st[matchedMP.ID].AnmeldungStatus); reason != "" {
+		jsonError(w, reason, http.StatusConflict)
 		return
 	}
 

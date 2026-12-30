@@ -118,6 +118,7 @@ func (w *Worker) sendFactorChangeFailedMail(ctx context.Context, procs []*domain
 	var reasons []string
 	seenReason := map[string]bool{}
 	has188 := false
+	has189 := false
 	hasCodes := false
 	for _, proc := range todo {
 		requested := ""
@@ -129,6 +130,9 @@ func (w *Worker) sendFactorChangeFailedMail(ctx context.Context, procs []*domain
 			hasCodes = true
 			if c.Code == "188" {
 				has188 = true
+			}
+			if c.Code == "189" {
+				has189 = true
 			}
 			if !seenReason[c.Label] {
 				seenReason[c.Label] = true
@@ -146,7 +150,9 @@ func (w *Worker) sendFactorChangeFailedMail(ctx context.Context, procs []*domain
 		reasonHTML = fmt.Sprintf(`<p>Begründung des Netzbetreibers:</p><ul>%s</ul>`, items.String())
 	}
 	adviceHTML := `<p>Wenn Sie die Änderung weiterhin wünschen, wenden Sie sich bitte an die Energiegemeinschaft.</p>`
-	if has188 { // Summe der Teilnahmefaktoren > 100 %
+	if has189 { // Zählpunkt in dieser Gemeinschaft (noch) nicht angemeldet
+		adviceHTML = `<p><strong>Was Sie tun können:</strong> Eine Änderung des Teilnahmefaktors ist erst möglich, wenn Ihr Zählpunkt bei dieser Energiegemeinschaft angemeldet ist. Ihre Anmeldung wurde bisher nicht abgeschlossen. Bitte schließen Sie zuerst die Anmeldung ab (falls Sie dazu eine E-Mail mit einem Link zur erneuten Anmeldung erhalten haben, können Sie dort auch den gewünschten Teilnahmefaktor angeben) oder wenden Sie sich an die Energiegemeinschaft.</p>`
+	} else if has188 { // Summe der Teilnahmefaktoren > 100 %
 		adviceHTML = `<p><strong>Was Sie tun können:</strong> Die Summe Ihrer Teilnahmefaktoren in allen Energiegemeinschaften, an denen Sie mit diesem Zählpunkt teilnehmen, darf 100&nbsp;% nicht übersteigen. Bitte stellen Sie im Mitgliederportal (Tab „Zählpunkte“) einen neuen Antrag mit einem entsprechend niedrigeren Wert.</p>`
 	}
 

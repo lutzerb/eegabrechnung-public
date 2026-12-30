@@ -12,7 +12,9 @@ export async function POST(
     {
       method: "POST",
       cache: "no-store",
-      headers: { "X-Real-IP": clientIP(request) },
+      headers: { "X-Real-IP": clientIP(request), "Content-Type": "application/json" },
+      // Optional: vom Mitglied korrigierte Daten (leerer Body = unverändert bestätigen)
+      body: await request.text(),
     }
   );
   const data = await res.json().catch(() => ({}));

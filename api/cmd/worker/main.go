@@ -153,6 +153,30 @@ func main() {
 		w.Write(resp)
 	})
 
+	// POST /eda/resend-participation-exceeded
+	// Body: {"process_ids": ["<uuid>", ...]}
+	// Sends the "Teilnahmefaktor überschritten" mail (code 188) for already rejected registrations.
+	r.Post("/eda/resend-participation-exceeded", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProcessIDs []uuid.UUID `json:"process_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.ProcessIDs) == 0 {
+			http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+			return
+		}
+		errs := worker.ResendParticipationExceededEmails(r.Context(), req.ProcessIDs)
+		msgs := make([]string, len(errs))
+		for i, e := range errs {
+			msgs[i] = e.Error()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if len(errs) > 0 {
+			w.WriteHeader(http.StatusMultiStatus)
+		}
+		resp, _ := json.Marshal(map[string]any{"sent": len(req.ProcessIDs) - len(errs), "errors": msgs})
+		w.Write(resp)
+	})
+
 	httpPort := getEnv("PORT", "8081")
 	srv := &http.Server{
 		Addr:    ":" + httpPort,

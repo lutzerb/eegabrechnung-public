@@ -5,7 +5,12 @@ import joblib
 import pandas as pd
 from xgboost import XGBRegressor
 
-from features import CONSUMPTION_FEATURES, GENERATION_FEATURES, make_features
+from features import (
+    CONSUMPTION_FEATURES,
+    GENERATION_FEATURES,
+    make_features,
+    merge_readings_weather,
+)
 
 logger = logging.getLogger("forecast.model")
 
@@ -49,10 +54,7 @@ def train(eeg_id: str, readings: list[dict], weather_hist: list[dict]) -> str:
     """
     os.makedirs(MODELS_DIR, exist_ok=True)
 
-    df_r = pd.DataFrame(readings).rename(columns={"hour": "ts"})
-    df_w = pd.DataFrame(weather_hist)
-
-    df = df_r.merge(df_w, on="ts", how="left")
+    df = merge_readings_weather(readings, weather_hist)
     df = make_features(df).fillna(0)
 
     if len(df) < 200:

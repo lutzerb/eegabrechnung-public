@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/smtp"
+	"regexp"
 	"strings"
 	"time"
 
@@ -1071,7 +1072,7 @@ func (h *OnboardingHandler) DeleteOnboarding(w http.ResponseWriter, r *http.Requ
 }
 
 // sendAdminNotificationEmail notifies all users with access to the EEG about a new onboarding request.
-func (h *OnboardingHandler) sendAdminNotificationEmail(ctx context.Context, eegID uuid.UUID, req *domain.OnboardingRequest, eegName string) error {
+func (h *OnboardingHandler) sendAdminNotificationEmail(ctx context.Context, eegID uuid.UUID, req *domain.OnboardingRequest, eegName string, changes ...string) error {
 	eeg, err := h.eegRepo.GetByIDInternal(ctx, eegID)
 	if err != nil || eeg.SMTPHost == "" {
 		return nil
@@ -1162,6 +1163,15 @@ func (h *OnboardingHandler) sendAdminNotificationEmail(ctx context.Context, eegI
 			who += " · Code " + html.EscapeString(code)
 		}
 		referralRow += fmt.Sprintf(`<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Empfohlen von Mitglied</td><td style="padding: 6px 0; font-weight: bold;">%s</td></tr>`, who)
+	}
+
+	// Corrections the member made while confirming an admin-created request.
+	if len(changes) > 0 {
+		var esc []string
+		for _, c := range changes {
+			esc = append(esc, html.EscapeString(c))
+		}
+		referralRow += fmt.Sprintf(`<tr><td style="padding: 6px 12px 6px 0; color: #64748b; vertical-align: top;">Vom Mitglied korrigiert</td><td style="padding: 6px 0; font-weight: bold;">%s</td></tr>`, strings.Join(esc, "<br>"))
 	}
 
 	for _, rcpt := range recipients {
@@ -1968,6 +1978,149 @@ func (h *OnboardingHandler) CreateManualOnboarding(w http.ResponseWriter, r *htt
 	jsonOK(w, req)
 }
 
+// confirmEditRequest is the optional body of POST /api/v1/public/onboarding/confirm/{token}.
+// Fields left out stay unchanged.
+type confirmEditRequest struct {
+	Name1   *string `json:"name1"`
+	Name2   *string `json:"name2"`
+	Phone   *string `json:"phone"`
+	Strasse *string `json:"strasse"`
+	PLZ     *string `json:"plz"`
+	Ort     *string `json:"ort"`
+	IBAN    *string `json:"iban"`
+	BIC     *string `json:"bic"`
+	// MeterPoints replaces number and direction of the stored meter points, matched by position
+	// (same count required); everything else about a meter point stays as stored.
+	MeterPoints *[]confirmMeterPointEdit `json:"meter_points"`
+}
+
+type confirmMeterPointEdit struct {
+	Zaehlpunkt string `json:"zaehlpunkt"`
+	Direction  string `json:"direction"`
+}
+
+// zaehlpunktFormat: Austrian metering points are "AT" plus 31 characters.
+var zaehlpunktFormat = regexp.MustCompile(`^AT[0-9A-Z]{31}$`)
+
+func directionLabel(d string) string {
+	if d == "GENERATION" {
+		return "Einspeisung"
+	}
+	return "Bezug"
+}
+
+// maskIBANTail shows only the last four characters, enough to tell two IBANs apart.
+func maskIBANTail(iban string) string {
+	iban = strings.ReplaceAll(iban, " ", "")
+	if len(iban) <= 4 {
+		return iban
+	}
+	return "…" + iban[len(iban)-4:]
+}
+
+// applyConfirmEdits merges the member's corrections into the stored values, validates them and
+// returns the values to store, a list of human-readable changes (old value in parentheses) and a
+// validation message (empty when valid).
+func applyConfirmEdits(req *domain.OnboardingRequest, in confirmEditRequest) (repository.ConfirmEdits, []string, string) {
+	out := repository.ConfirmEdits{
+		Name1: req.Name1, Name2: req.Name2, Phone: req.Phone,
+		Strasse: req.Strasse, PLZ: req.PLZ, Ort: req.Ort, IBAN: req.IBAN, BIC: req.BIC,
+	}
+	var changes []string
+	set := func(label string, dst *string, src *string, max int, mask bool) string {
+		if src == nil {
+			return ""
+		}
+		v := cleanText(*src)
+		if len([]rune(v)) > max {
+			return label + " ist zu lang."
+		}
+		if v == *dst {
+			return ""
+		}
+		old := *dst
+		if old == "" {
+			old = "leer"
+		}
+		if mask {
+			old = maskIBANTail(old)
+		}
+		changes = append(changes, label+" (alt: "+old+")")
+		*dst = v
+		return ""
+	}
+	out.MeterPoints = append([]domain.OnboardingMeterPoint(nil), req.MeterPoints...)
+	if in.MeterPoints != nil {
+		edits := *in.MeterPoints
+		if len(edits) != len(out.MeterPoints) {
+			return out, nil, "Die Zahl der Zählpunkte kann hier nicht geändert werden."
+		}
+		seen := map[string]bool{}
+		for i, e := range edits {
+			zp := strings.ToUpper(strings.Join(strings.Fields(e.Zaehlpunkt), ""))
+			if !zaehlpunktFormat.MatchString(zp) {
+				return out, nil, fmt.Sprintf("Zählpunkt %d: bitte die vollständige Nummer eingeben (AT plus 31 Zeichen).", i+1)
+			}
+			if seen[zp] {
+				return out, nil, "Ein Zählpunkt ist doppelt angegeben."
+			}
+			seen[zp] = true
+			dir := e.Direction
+			if dir == "" {
+				dir = out.MeterPoints[i].Direction
+			}
+			if dir != "CONSUMPTION" && dir != "GENERATION" {
+				return out, nil, fmt.Sprintf("Zählpunkt %d: ungültige Richtung.", i+1)
+			}
+			old := out.MeterPoints[i]
+			if zp != old.Zaehlpunkt {
+				changes = append(changes, fmt.Sprintf("Zählpunkt %d (alt: %s)", i+1, old.Zaehlpunkt))
+			}
+			if dir != old.Direction {
+				changes = append(changes, fmt.Sprintf("Richtung Zählpunkt %d (alt: %s)", i+1, directionLabel(old.Direction)))
+			}
+			out.MeterPoints[i].Zaehlpunkt = zp
+			out.MeterPoints[i].Direction = dir
+			// A plant type only makes sense for feed-in.
+			if dir != "GENERATION" {
+				out.MeterPoints[i].GenerationType = ""
+			}
+		}
+	}
+	for _, f := range []struct {
+		label string
+		dst   *string
+		src   *string
+		max   int
+		mask  bool
+	}{
+		{"Vorname", &out.Name1, in.Name1, 100, false},
+		{"Nachname", &out.Name2, in.Name2, 100, false},
+		{"Telefon", &out.Phone, in.Phone, 40, false},
+		{"Straße", &out.Strasse, in.Strasse, 120, false},
+		{"PLZ", &out.PLZ, in.PLZ, 10, false},
+		{"Ort", &out.Ort, in.Ort, 80, false},
+		{"IBAN", &out.IBAN, in.IBAN, 40, true},
+		{"BIC", &out.BIC, in.BIC, 11, false},
+	} {
+		if m := set(f.label, f.dst, f.src, f.max, f.mask); m != "" {
+			return out, nil, m
+		}
+	}
+	if strings.TrimSpace(out.Name1) == "" {
+		return out, nil, "Name darf nicht leer sein."
+	}
+	if strings.TrimSpace(out.Strasse) == "" || strings.TrimSpace(out.PLZ) == "" || strings.TrimSpace(out.Ort) == "" {
+		return out, nil, "Straße, PLZ und Ort dürfen nicht leer sein."
+	}
+	if req.IBAN != "" || out.IBAN != "" {
+		if !validIBAN(out.IBAN) {
+			return out, nil, "Ungültige IBAN (nur AT/DE-IBANs)."
+		}
+	}
+	return out, changes, ""
+}
+
 // ConfirmManualOnboarding handles POST /api/v1/public/onboarding/confirm/{token}.
 // The member clicks the link from the confirmation email, reviews their data, and submits.
 // Transitions the request from 'admin_created' → 'pending' and records the acceptance IP/time.
@@ -2005,16 +2158,58 @@ func (h *OnboardingHandler) ConfirmManualOnboarding(w http.ResponseWriter, r *ht
 		ip = r.RemoteAddr
 	}
 
-	if err := h.onboardingRepo.Confirm(r.Context(), req.ID, ip); err != nil {
+	// The member may correct a few fields while confirming (omitted = unchanged). The e-mail
+	// address and the meter points stay as the administrator entered them.
+	var body confirmEditRequest
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil && err != io.EOF {
+			jsonError(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+	}
+	edits, changes, msg := applyConfirmEdits(req, body)
+	if msg != "" {
+		jsonError(w, msg, http.StatusBadRequest)
+		return
+	}
+	if eegForCheck, gerr := h.eegRepo.GetByIDInternal(r.Context(), req.EegID); gerr == nil && eegForCheck != nil {
+		for i, mp := range edits.MeterPoints {
+			if i < len(req.MeterPoints) && mp.Zaehlpunkt == req.MeterPoints[i].Zaehlpunkt {
+				continue // unchanged number: nothing to re-check
+			}
+			if err := netzbetreiber.ValidateZaehlpunkt(mp.Zaehlpunkt, eegForCheck.GemeinschaftTyp, eegForCheck.EdaNetzbetreiberID); err != nil {
+				jsonError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if exists, err := h.meterPointRepo.ExistsByZaehlpunktInEEG(r.Context(), req.EegID, mp.Zaehlpunkt); err == nil && exists {
+				jsonError(w, "Der Zählpunkt "+mp.Zaehlpunkt+" ist in dieser Energiegemeinschaft bereits registriert.", http.StatusConflict)
+				return
+			}
+		}
+	}
+	if len(changes) > 0 {
+		edits.Note = "Vom Mitglied bei der Bestätigung korrigiert (" + time.Now().Format("02.01.2006") + "): " + strings.Join(changes, "; ")
+	}
+
+	ok, err := h.onboardingRepo.ConfirmWithEdits(r.Context(), req.ID, ip, edits)
+	if err != nil {
 		slog.Error("failed to confirm manual onboarding", "error", err)
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	if !ok {
+		jsonError(w, "Dieser Link ist nicht mehr gültig.", http.StatusConflict)
+		return
+	}
+	req.Name1, req.Name2, req.Phone = edits.Name1, edits.Name2, edits.Phone
+	req.Strasse, req.PLZ, req.Ort = edits.Strasse, edits.PLZ, edits.Ort
+	req.IBAN, req.BIC = edits.IBAN, edits.BIC
+	req.MeterPoints = edits.MeterPoints
 
-	// Notify admins that the member confirmed
+	// Notify admins that the member confirmed (with the corrections, if any)
 	eeg, _ := h.eegRepo.GetByIDInternal(r.Context(), req.EegID)
 	if eeg != nil && !eeg.IsDemo {
-		go h.sendAdminNotificationEmail(context.WithoutCancel(r.Context()), req.EegID, req, eeg.DisplayNameOrName())
+		go h.sendAdminNotificationEmail(context.WithoutCancel(r.Context()), req.EegID, req, eeg.DisplayNameOrName(), changes...)
 	}
 
 	jsonOK(w, map[string]any{"ok": true, "message": "Anmeldung bestätigt."})
@@ -2094,22 +2289,6 @@ func (h *OnboardingHandler) sendManualConfirmationEmail(req *domain.OnboardingRe
 		beitrittStr,
 	)
 
-	// Contract / SEPA block
-	var contractBlock string
-	if eeg.OnboardingContractText != "" {
-		contractBlock = fmt.Sprintf(`
-<hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
-<h3 style="color: #1e293b;">Einzugsermächtigung / SEPA-Lastschrift</h3>
-<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; color: #475569; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">%s</div>`,
-			eeg.OnboardingContractText)
-	} else if eeg.SepaCreditorID != "" {
-		contractBlock = fmt.Sprintf(`
-<hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
-<h3 style="color: #1e293b;">SEPA-Lastschrift</h3>
-<p style="color: #475569; font-size: 14px;">Mit Ihrer Bestätigung erteilen Sie der %s (Gläubiger-ID: %s) ein SEPA-Lastschriftmandat für Ihren Bankkontakt (IBAN: %s). Zahlungen werden gemäß den Abrechnungsbedingungen eingezogen.</p>`,
-			eeg.Name, eeg.SepaCreditorID, req.IBAN)
-	}
-
 	// Document links
 	var docSection string
 	if len(docs) > 0 {
@@ -2131,9 +2310,8 @@ func (h *OnboardingHandler) sendManualConfirmationEmail(req *domain.OnboardingRe
 <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; color: #1e293b;">
 <h2 style="color: #1e40af;">Anmeldung bestätigen – %s</h2>
 <p>Liebe(r) %s,</p>
-<p>der Administrator der Energiegemeinschaft <strong>%s</strong> hat Ihre Anmeldung eingetragen. Bitte prüfen Sie die eingetragenen Daten und bestätigen Sie Ihre Anmeldung.</p>
+<p>der Administrator der Energiegemeinschaft <strong>%s</strong> hat Ihre Anmeldung eingetragen. Bitte prüfen Sie die eingetragenen Daten und bestätigen Sie Ihre Anmeldung. Die Beitrittserklärung samt SEPA-Lastschriftmandat sehen Sie auf der Bestätigungsseite.</p>
 <h3 style="color: #1e293b; margin-top: 24px;">Ihre eingetragenen Daten</h3>
-%s
 %s
 %s
 <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
@@ -2151,7 +2329,6 @@ func (h *OnboardingHandler) sendManualConfirmationEmail(req *domain.OnboardingRe
 		eeg.Name,
 		req.Name1, eeg.Name,
 		dataTable,
-		contractBlock,
 		docSection,
 		confirmURL, confirmURL, confirmURL,
 	)

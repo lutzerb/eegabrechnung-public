@@ -118,6 +118,7 @@ interface MeterPoint {
   participation_factor: number;
   anlagenname?: string;
   factor_change?: FactorChange;
+  factor_change_blocked?: string;
 }
 
 interface FactorChange {
@@ -932,8 +933,15 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                         {mp.direction === "GENERATION" ? "Einspeisung" : "Verbrauch"} &middot; Status: {mp.status}
                       </p>
                       <p className="text-sm text-slate-700 mt-2">
-                        Aktueller Teilnahmefaktor: <strong>{mp.participation_factor}%</strong>
+                        {mp.factor_change_blocked
+                          ? <>Teilnahmefaktor: <strong>noch nicht aktiv</strong></>
+                          : <>Aktueller Teilnahmefaktor: <strong>{mp.participation_factor}%</strong></>}
                       </p>
+                      {mp.factor_change_blocked && (
+                        <p className="mt-2 text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">
+                          {mp.factor_change_blocked}
+                        </p>
+                      )}
                       {mp.factor_change?.status === "in_progress" && (
                         <p className="mt-2 text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">
                           Änderung{mp.factor_change.requested_factor != null ? ` auf ${mp.factor_change.requested_factor}%` : ""} beantragt am {new Date(mp.factor_change.requested_at).toLocaleDateString("de-AT")} – wartet auf Bestätigung des Netzbetreibers.
@@ -958,7 +966,7 @@ export default function PortalDashboardClient({ member, eeg, invoices, documents
                         </div>
                       )}
                     </div>
-                    {changingFactor !== mp.zaehlpunkt && (
+                    {changingFactor !== mp.zaehlpunkt && !mp.factor_change_blocked && (
                       <button
                         onClick={() => { setChangingFactor(mp.zaehlpunkt); setNewFactor(String(mp.participation_factor)); setFactorError(null); setFactorSuccess(null); }}
                         className="flex-shrink-0 px-3 py-1.5 text-xs font-medium bg-slate-100 text-slate-700 rounded-md hover:bg-slate-200 transition-colors"

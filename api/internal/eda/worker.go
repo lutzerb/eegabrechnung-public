@@ -1545,6 +1545,11 @@ func (w *Worker) processCMNotification(ctx context.Context, msgID uuid.UUID, msg
 		proc.ErrorMsg = errMsg
 		if eeg, eegErr := w.eegRepo.GetByIDInternal(ctx, proc.EegID); eegErr == nil {
 			go w.sendEDAErrorNotification(context.WithoutCancel(ctx), proc, eeg)
+			// Code 188 (Teilnahmefaktor würde 100 % überschreiten) bzw. 184 (Smart-Meter-Opt-out):
+			// Mitglied bekommt eine Anleitung und einen Link zur erneuten Anmeldung.
+			if proc.ProcessType == "EC_REQ_ONL" && (hasResponseCode(result.ResponseCodes, "188") || hasResponseCode(result.ResponseCodes, "184")) {
+				go w.sendParticipationExceededMail(context.WithoutCancel(ctx), proc, eeg)
+			}
 		}
 	}
 
